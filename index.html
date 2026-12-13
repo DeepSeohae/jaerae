@@ -259,14 +259,14 @@
   <!-- ==================== 3. MEMORY SETUP SCREEN ==================== -->
   <section id="screen-memories" class="hidden ui-layer flex items-center justify-center px-4">
     <div class="retro-box w-full max-w-md p-5 space-y-3 pointer-events-auto">
-      <div class="text-sm border-b border-[var(--fg)]/40 pb-2">너는,</div>
+      <div class="text-sm border-b border-[var(--fg)]/40 pb-2">나는...</div>
       <div id="memories-form-wrap" class="space-y-3">
         <div id="memory-prompts-container" class="space-y-2.5"></div>
         <div class="pt-2 flex gap-2">
           <button id="btn-submit-memories" onclick="submitMemories()" class="retro-btn flex-1 py-2 text-xs">완료</button>
         </div>
       </div>
-      <div id="memories-wait-notice" class="hidden py-6 text-center text-xs opacity-80">상대가 기억을 적는 중...</div>
+      <div id="memories-wait-notice" class="hidden py-6 text-center text-xs opacity-80">상대가 자신을 적는 중...</div>
     </div>
   </section>
 
@@ -294,7 +294,7 @@
     </div>
 
     <div id="hud-memories-box" class="hidden fixed bottom-28 right-3 w-48 sm:w-56 max-h-56 overflow-y-auto thin-scroll retro-box p-2 text-[10px] leading-4 opacity-90 pointer-events-auto">
-      <div class="border-b border-[var(--fg)]/30 pb-1 mb-1 opacity-70">상대의 기억</div>
+      <div id="hud-memories-title" class="border-b border-[var(--fg)]/30 pb-1 mb-1 opacity-70">내가 적은 것</div>
       <ul id="hud-memories-list" class="space-y-1"></ul>
     </div>
 
@@ -400,7 +400,7 @@
       </div>
 
       <div class="border-b border-[#d2cdc0]/20 pb-3 mb-4">
-        <div class="text-[10px] opacity-60 mb-1.5">기억</div>
+        <div class="text-[10px] opacity-60 mb-1.5">나는...</div>
         <div id="rep-memories" class="text-xs space-y-2 opacity-90 max-h-32 sm:max-h-40 overflow-y-auto thin-scroll pr-1"></div>
       </div>
 
@@ -430,18 +430,18 @@
     let paletteIndex = 0;
 
     const MEMORY_PROMPTS_CORE = [
-      '네가 좋아하는 곳은',
-      '네가 좋아하던 장소는',
-      '네가 내게 자주 하던 말은',
-      '네 향기는',
-      '네 목소리는'
+      '내가 가장 좋아하는 음식은',
+      '내가 자주 가는 장소는',
+      '내가 가장 무서워하는 것은',
+      '내가 자주 하는 말버릇은',
+      '내가 가장 아끼는 물건은'
     ];
     const MEMORY_PROMPTS_EXTRA = [
-      '우리가 마지막으로 함께 먹은 음식은',
-      '네가 비 오는 날 자주 찾던 것은',
-      '네가 가장 아끼던 물건은',
-      '네가 잠들기 전에 하던 버릇은',
-      '우리가 자주 걷던 길은'
+      '내가 비 오는 날 자주 하는 것은',
+      '내가 잠들기 전에 하는 버릇은',
+      '내가 제일 싫어하는 것은',
+      '내가 좋아하는 색이나 향기는',
+      '내가 기쁠 때 자주 찾는 것은'
     ];
 
     const ENDINGS = {
@@ -453,7 +453,7 @@
     };
 
     const FAKE_CHAR_LIMITS = [15, 12, 9, 6, 3];
-    const B2_FORCE_RATES = [0.15, 0.22, 0.28, 0.35];
+    const B2_MAX_FORCE_ATTEMPTS = 5;
 
     const state = {
       phase: 'lobby',
@@ -472,6 +472,7 @@
       memories: [],
       livingMemories: [],
       deadMemories: [],
+      censoredLivingMemories: [],
       memoriesReady: { living: false, dead: false },
       logs: [],
       briefingSeen: { living: false, dead: false },
@@ -1082,6 +1083,70 @@
       creakOsc.stop(now + creakDur + 0.05);
     }
 
+    function playKnobRattleSound() {
+      if (!audioCtx) initAudio();
+      if (!audioCtx) return;
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      const now = audioCtx.currentTime;
+
+      // 철컥-철컥-철컥 문고리 잠금장치 흔들림 합성음
+      [0, 0.34, 0.68].forEach((offset, idx) => {
+        const subOffsets = [0, 0.11];
+        subOffsets.forEach((sub, sIdx) => {
+          const t = now + offset + sub;
+          const amp = (idx === 1 ? 1.0 : 0.85) * (sIdx === 0 ? 1.0 : 0.72);
+
+          // 1) 금속 걸쇠 딸깍음
+          const dur = 0.055;
+          const buf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * dur), audioCtx.sampleRate);
+          const d = buf.getChannelData(0);
+          for (let i = 0; i < d.length; i++) {
+            const lt = i / audioCtx.sampleRate;
+            d[i] = (Math.random() * 2 - 1) * Math.exp(-lt * 65);
+          }
+          const nSrc = audioCtx.createBufferSource();
+          nSrc.buffer = buf;
+          const bp = audioCtx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = sIdx === 0 ? 2250 : 2850;
+          bp.Q.value = 3.2;
+          const ng = audioCtx.createGain();
+          ng.gain.value = 0.58 * amp;
+          nSrc.connect(bp);
+          bp.connect(ng);
+          ng.connect(masterCompressor);
+          nSrc.start(t);
+
+          // 2) 짧은 금속 공명음
+          const osc = audioCtx.createOscillator();
+          const og = audioCtx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(sIdx === 0 ? 1080 : 1420, t);
+          osc.frequency.exponentialRampToValueAtTime(sIdx === 0 ? 460 : 620, t + 0.045);
+          og.gain.setValueAtTime(0.001, t);
+          og.gain.linearRampToValueAtTime(0.24 * amp, t + 0.004);
+          og.gain.exponentialRampToValueAtTime(0.001, t + 0.052);
+          osc.connect(og);
+          og.connect(masterCompressor);
+          osc.start(t);
+          osc.stop(t + 0.058);
+
+          // 3) 문틀 내부 묵직한 걸림 틱
+          const thud = audioCtx.createOscillator();
+          const tg = audioCtx.createGain();
+          thud.type = 'sine';
+          thud.frequency.setValueAtTime(210, t);
+          thud.frequency.exponentialRampToValueAtTime(95, t + 0.04);
+          tg.gain.setValueAtTime(0.20 * amp, t);
+          tg.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+          thud.connect(tg);
+          tg.connect(masterCompressor);
+          thud.start(t);
+          thud.stop(t + 0.05);
+        });
+      });
+    }
+
     function playHeavyDoorSlam(intensity = 1.0) {
       if (!audioCtx) initAudio();
       if (!audioCtx) return;
@@ -1356,7 +1421,7 @@
     let postScene, postCamera, ditherMaterial;
     let indoorGroup, outdoorGroup, lobbyKanjiGroup;
     let lobbyKanjiMeshes = [];
-    let doorPivot, outDoorPivot, indoorKnobGroup;
+    let doorPivot, outDoorPivot, indoorKnobGroup, outdoorKnobGroup;
     let peepholeGlowMesh, underDoorGlowMesh;
     let indoorLightningLight, outdoorLightningLight;
     let rainDropsMesh, bushMeshes = [], footprintMeshes = [];
@@ -1364,6 +1429,7 @@
     let sceneView = 'indoor';
     let doorOpenAngle = 0, doorOpenTarget = 0, doorOpenSpeed = 2.4;
     let doorShakeIntensity = 0;
+    let knobRattleIntensity = 0;
     let cameraKickZ = 0, cameraKickTilt = 0;
     let lightningIntensity = 0;
     let crimsonCurrent = 0, crimsonTarget = 0;
@@ -1815,9 +1881,18 @@
         outDoorPivot.add(p);
       });
 
-      const outKnob = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 10), metalMat);
-      outKnob.position.set(0.96, 1.02, 0.08);
-      outDoorPivot.add(outKnob);
+      outdoorKnobGroup = new THREE.Group();
+      outdoorKnobGroup.position.set(0.96, 1.02, 0.055);
+      outDoorPivot.add(outdoorKnobGroup);
+
+      const outKnobPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.02, 12), metalMat);
+      outKnobPlate.rotation.x = Math.PI / 2;
+      outdoorKnobGroup.add(outKnobPlate);
+
+      const outKnobHandle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.03, 0.03), metalMat);
+      outKnobHandle.position.set(-0.045, 0, 0.045);
+      addEdgeLines(outKnobHandle, 0xd0ccc0, 0.8);
+      outdoorKnobGroup.add(outKnobHandle);
 
       const lampBulb = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), new THREE.MeshBasicMaterial({ color: 0xf4f0e4 }));
       lampBulb.position.set(0, 2.58, 0.25);
@@ -2024,6 +2099,11 @@
       cameraKickTilt = (Math.random() < 0.5 ? -1 : 1) * 0.055 * strength;
     }
 
+    function triggerKnobRattle() {
+      playKnobRattleSound();
+      knobRattleIntensity = 1.0;
+    }
+
     let lastFrameTime = performance.now();
     function animate() {
       requestAnimationFrame(animate);
@@ -2053,10 +2133,18 @@
       if (doorPivot) doorPivot.rotation.y = doorOpenAngle;
       if (outDoorPivot) outDoorPivot.rotation.y = -doorOpenAngle;
 
+      knobRattleIntensity = Math.max(0, knobRattleIntensity - dt * 0.85);
+      const rattleAngle = knobRattleIntensity > 0.005
+        ? Math.sin(t * 28.0) * 0.52 * Math.min(1.0, knobRattleIntensity * 1.4)
+        : 0;
+
       if (indoorKnobGroup) {
         const dmg = state.phase === 'branch3' ? (state.b3Damage / 100) : 0;
-        indoorKnobGroup.rotation.z = -dmg * 0.48 + Math.sin(t * 24) * doorShakeIntensity * 0.14;
+        indoorKnobGroup.rotation.z = -dmg * 0.48 + Math.sin(t * 24) * doorShakeIntensity * 0.14 + rattleAngle;
         indoorKnobGroup.position.y = 1.04 - dmg * 0.04;
+      }
+      if (outdoorKnobGroup) {
+        outdoorKnobGroup.rotation.z = rattleAngle;
       }
 
       doorShakeIntensity = Math.max(0, doorShakeIntensity - dt * 3.8);
@@ -2517,28 +2605,29 @@
           state.memories = [];
           state.livingMemories = [];
           state.deadMemories = [];
+          state.censoredLivingMemories = [];
           state.memoriesReady = { living: false, dead: false };
           state.briefingSeen = { living: false, dead: false };
           state.b2ForceCount = 0;
           state.b2ForceUsedThisTurn = false;
           state.b3Mistakes = 0;
+          state.endingId = null;
+          state.lastWords = '';
           enterMemoriesOrSkip();
           break;
         case 'MEMORIES_READY':
+          if (state.phase !== 'memories') break;
           if (pkt.role === 'living') {
             state.livingMemories = pkt.memories || [];
-            state.memoriesReady.living = true;
-          } else if (pkt.role === 'dead') {
-            state.deadMemories = pkt.memories || [];
-            state.memoriesReady.dead = true;
-          }
-          if (state.branch === 3) {
             state.memories = pkt.memories || [];
+            state.memoriesReady.living = true;
             clearMemoryResendTimer();
             document.getElementById('screen-memories').classList.add('hidden');
-            startBranch3Play();
-          } else {
-            checkBothMemoriesReady();
+            if (state.branch === 3) {
+              startBranch3Play();
+            } else {
+              startMainPlay();
+            }
           }
           break;
         case 'CHAT_MSG':
@@ -2549,14 +2638,9 @@
           break;
         case 'B2_FORCE_DOOR':
           state.b2ForceCount = pkt.count || state.b2ForceCount;
+          triggerKnobRattle();
           if (pkt.success) {
-            triggerDoorKickImpact(1.35);
             triggerEnding(3, true);
-          } else {
-            triggerDoorKickImpact(1.15);
-            if (state.viewRole === 'living') {
-              showToast('문 너머에서 거칠게 문을 흔드는 소리가 들린다!');
-            }
           }
           break;
         case 'TRIGGER_ENDING':
@@ -2786,11 +2870,14 @@
       state.memories = [];
       state.livingMemories = [];
       state.deadMemories = [];
+      state.censoredLivingMemories = [];
       state.memoriesReady = { living: false, dead: false };
       state.briefingSeen = { living: false, dead: false };
       state.b2ForceCount = 0;
       state.b2ForceUsedThisTurn = false;
       state.b3Mistakes = 0;
+      state.endingId = null;
+      state.lastWords = '';
       sendSyncMsg({
         type: 'START_MEMORIES',
         branch: state.branch,
@@ -2806,12 +2893,13 @@
       document.getElementById('screen-waiting').classList.add('hidden');
       updateLobbyVisuals();
 
-      if (state.branch === 3 && state.myRole === 'living') {
+      // 모든 분기에서 산 사람만 '나는...' 작성지를 쓰고, 죽은 사람은 상대 작성지를 받는다
+      if (state.myRole === 'dead') {
         state.phase = 'memories';
         document.getElementById('screen-memories').classList.remove('hidden');
         document.getElementById('memories-form-wrap').classList.add('hidden');
         const waitEl = document.getElementById('memories-wait-notice');
-        waitEl.textContent = '잠시 기다리는 중...';
+        waitEl.textContent = '상대가 자신을 적는 중...';
         waitEl.classList.remove('hidden');
       } else {
         openMemorySetupScreen();
@@ -2839,53 +2927,31 @@
       });
     }
 
-    function checkBothMemoriesReady() {
-      if (state.phase !== 'memories') return;
-      if (state.memoriesReady.living && state.memoriesReady.dead) {
-        clearMemoryResendTimer();
-        document.getElementById('screen-memories').classList.add('hidden');
-        startMainPlay();
-      }
-    }
-
     function submitMemories() {
       const vals = [];
       for (let i = 0; i < 5; i++) {
         const el = document.getElementById(`mem-input-${i}`);
         const v = el ? el.value.trim() : '';
-        if (!v) { showToast('다섯 가지 기억을 모두 입력하세요.'); return; }
+        if (!v) { showToast('다섯 가지 항목을 모두 입력하세요.'); return; }
         vals.push(v);
       }
       state.memories = vals;
+      state.livingMemories = vals;
+      state.memoriesReady.living = true;
 
-      if (state.myRole === 'living') {
-        state.livingMemories = vals;
-        state.memoriesReady.living = true;
-      } else {
-        state.deadMemories = vals;
-        state.memoriesReady.dead = true;
-      }
-      sendSyncMsg({ type: 'MEMORIES_READY', role: state.myRole, memories: vals });
+      sendSyncMsg({ type: 'MEMORIES_READY', role: 'living', memories: vals });
+      clearMemoryResendTimer();
+      memoryResendTimer = setTimeout(() => {
+        if (state.phase === 'playing' || state.phase === 'branch3') {
+          sendSyncMsg({ type: 'MEMORIES_READY', role: 'living', memories: vals });
+        }
+      }, 650);
 
+      document.getElementById('screen-memories').classList.add('hidden');
       if (state.branch === 3) {
-        document.getElementById('screen-memories').classList.add('hidden');
         startBranch3Play();
-      } else if (state.memoriesReady.living && state.memoriesReady.dead) {
-        clearMemoryResendTimer();
-        document.getElementById('screen-memories').classList.add('hidden');
-        startMainPlay();
       } else {
-        document.getElementById('memories-form-wrap').classList.add('hidden');
-        const waitEl = document.getElementById('memories-wait-notice');
-        waitEl.textContent = '상대가 기억을 다 적기를 기다리는 중...';
-        waitEl.classList.remove('hidden');
-
-        clearMemoryResendTimer();
-        memoryResendTimer = setTimeout(() => {
-          if (state.phase === 'memories') {
-            sendSyncMsg({ type: 'MEMORIES_READY', role: state.myRole, memories: vals });
-          }
-        }, 1200);
+        startMainPlay();
       }
     }
 
@@ -2903,7 +2969,7 @@
         bodyEl.textContent =
           state.branch === 3
             ? '문 너머에서 무언가가 문을 부수려 한다.\n손잡이를 끝까지 붙잡아라.'
-            : '오늘은 할로윈. 이승을 떠난 망자들이 돌아오는 날입니다. 당신이 잃었던 소중한 존재도 돌아올 지도 모릅니다. 하지만 조심하세요. 당신의 영혼을 노리는 삿된 것에게 잘못 문을 열어주면. 이번에는 당신이....\n\n비 오는 밤, 현관문 너머에서 누군가 돌아왔다.\n대화하며 문을 열지, 열지 않을지 결정하라.\n(3마디 이상 대화하면 문을 열어줄지 선택할 수 있다.)';
+            : '오늘은 할로윈. 이승을 떠난 망자들이 돌아오는 날입니다. 당신이 잃었던 소중한 존재도 돌아올 지도 모릅니다. 하지만 조심하세요. 당신의 영혼을 노리는 삿된 것에게 잘못 문을 열어주면. 이번에는 당신이....\n\n당신과 그 사람은 오래 함께 지냈으니, 그 사람은 당신에 대해서 잘 알겠죠. 그렇다면...\n\n(3마디 이상 대화하면 문을 열어줄지 선택할 수 있다.)';
       } else {
         titleEl.innerHTML = '<span class="dead-label">문 밖</span>';
         if (state.branch === 1) {
@@ -2911,7 +2977,7 @@
         } else if (state.branch === 2) {
           bodyEl.textContent = '너는 죽은 사람의 껍데기를 쓴 악령이다.\n상대를 속여 문을 열게 만들어라.\n(공백 제외 15자 이내로만 말할 수 있다.)';
         } else {
-          bodyEl.textContent = '악령이 네 몸을 집어삼키고 있다.\n기억을 되뇌며 끝까지 저항하라.';
+          bodyEl.textContent = '악령이 네 몸을 집어삼키고 있다.\n상대에 대한 기억을 되뇌며 끝까지 저항하라.';
         }
       }
       document.getElementById('overlay-role-briefing').classList.remove('hidden');
@@ -2926,6 +2992,39 @@
     // =========================================================================
     function countNonSpaceChars(str) {
       return Array.from((str || '').replace(/\s+/g, '')).length;
+    }
+
+    function censorSingleAnswer(text, fullCensor = false) {
+      const chars = Array.from(text || '');
+      const nonSpaceIndices = [];
+      chars.forEach((ch, idx) => {
+        if (!/\s/.test(ch)) nonSpaceIndices.push(idx);
+      });
+      if (nonSpaceIndices.length === 0) return '■■■';
+      if (fullCensor || nonSpaceIndices.length <= 1) {
+        return chars.map(ch => (/\s/.test(ch) ? ch : '■')).join('');
+      }
+      const keepCount = nonSpaceIndices.length >= 8 ? 2 : 1;
+      const keepSet = new Set();
+      while (keepSet.size < keepCount) {
+        const pick = nonSpaceIndices[secureRandomInt(nonSpaceIndices.length)];
+        keepSet.add(pick);
+      }
+      return chars.map((ch, idx) => {
+        if (/\s/.test(ch)) return ch;
+        return keepSet.has(idx) ? ch : '■';
+      }).join('');
+    }
+
+    function buildCensoredMemories(memories) {
+      const list = memories || [];
+      const indices = list.map((_, i) => i);
+      for (let i = indices.length - 1; i > 0; i--) {
+        const j = secureRandomInt(i + 1);
+        [indices[i], indices[j]] = [indices[j], indices[i]];
+      }
+      const fullCensorSet = new Set(indices.slice(0, Math.min(2, list.length)));
+      return list.map((m, i) => censorSingleAnswer(m, fullCensorSet.has(i)));
     }
 
     function getFakeCharLimit() {
@@ -2959,19 +3058,22 @@
       if (state.turnCount >= 3) {
         forceBtn.classList.remove('hidden');
         const hasTyped = input.value.length > 0;
-        const canForce = isMyTurn && !state.b2ForceUsedThisTurn && !hasTyped;
+        const exhausted = state.b2ForceCount >= B2_MAX_FORCE_ATTEMPTS;
+        const canForce = isMyTurn && !state.b2ForceUsedThisTurn && !hasTyped && !exhausted;
         forceBtn.disabled = !canForce;
 
-        if (state.b2ForceUsedThisTurn) {
-          forceBtn.textContent = '이번 턴 시도 완료';
+        if (exhausted) {
+          forceBtn.textContent = `시도 완료 (${B2_MAX_FORCE_ATTEMPTS}/${B2_MAX_FORCE_ATTEMPTS})`;
+        } else if (state.b2ForceUsedThisTurn) {
+          forceBtn.textContent = `이번 턴 시도 완료 (${state.b2ForceCount}/${B2_MAX_FORCE_ATTEMPTS})`;
         } else if (hasTyped) {
-          forceBtn.textContent = '타이핑 전 시도 가능';
+          forceBtn.textContent = `타이핑 전 시도 가능 (${state.b2ForceCount}/${B2_MAX_FORCE_ATTEMPTS})`;
+        } else if (state.b2ForceCount === B2_MAX_FORCE_ATTEMPTS - 1) {
+          forceBtn.textContent = `문 강제 열기 시도 (${state.b2ForceCount}/${B2_MAX_FORCE_ATTEMPTS} · 잠금 해제)`;
         } else {
           const nextIdx = Math.min(state.b2ForceCount + 1, FAKE_CHAR_LIMITS.length - 1);
           const nextLim = FAKE_CHAR_LIMITS[nextIdx];
-          forceBtn.textContent = (nextLim < limit)
-            ? `문 강제 열기 시도 (제한 → ${nextLim}자)`
-            : `문 강제 열기 시도 (제한 ${limit}자)`;
+          forceBtn.textContent = `문 강제 열기 시도 (${state.b2ForceCount}/${B2_MAX_FORCE_ATTEMPTS} · 제한 → ${nextLim}자)`;
         }
       } else {
         forceBtn.classList.add('hidden');
@@ -2983,6 +3085,8 @@
       state.turn = 'living';
       state.turnCount = 0;
       state.logs = [];
+      state.endingId = null;
+      state.lastWords = '';
       state.b2ForceCount = 0;
       state.b2ForceUsedThisTurn = false;
       doorOpenTarget = 0;
@@ -2991,6 +3095,7 @@
       eyelidTarget = 0;
       dissolveTarget = 0;
       redFootprintOverlay = 0;
+      knobRattleIntensity = 0;
       document.body.classList.remove('crimson-mode');
 
       document.getElementById('screen-lobby').classList.add('hidden');
@@ -3005,16 +3110,31 @@
       ensureRainContinuous();
       startIntermittentKnocking();
 
-      // 서로 적은 기억을 바꿔서 표시
+      // 산 사람은 자신이 쓴 작성지를 그대로 보고, 죽은 사람은 산 사람의 작성지를 받는다 (가짜는 대부분 검열)
       const memBox = document.getElementById('hud-memories-box');
+      const memTitle = document.getElementById('hud-memories-title');
       const memList = document.getElementById('hud-memories-list');
       memList.innerHTML = '';
-      const otherMems = (state.viewRole === 'living') ? state.deadMemories : state.livingMemories;
-      const displayMems = (otherMems && otherMems.length) ? otherMems : state.memories;
+
+      const baseMems = (state.livingMemories && state.livingMemories.length)
+        ? state.livingMemories
+        : state.memories;
+
+      let displayMems = baseMems;
+      if (state.viewRole === 'living') {
+        memTitle.textContent = '내가 적은 것';
+      } else if (state.branch === 2) {
+        memTitle.textContent = '상대가 적은 것 (훼손됨)';
+        state.censoredLivingMemories = buildCensoredMemories(baseMems);
+        displayMems = state.censoredLivingMemories;
+      } else {
+        memTitle.textContent = '상대가 적은 것';
+      }
+
       displayMems.forEach((m, i) => {
         const li = document.createElement('li');
-        const qDiv = document.createElement('div');
         if (state.prompts[i]) {
+          const qDiv = document.createElement('div');
           qDiv.className = 'opacity-60 text-[9px]';
           qDiv.textContent = `${i + 1}. ${state.prompts[i]}`;
           li.appendChild(qDiv);
@@ -3155,6 +3275,7 @@
     function handleBranch2ForceDoor() {
       if (state.phase !== 'playing' || state.branch !== 2 || state.viewRole !== 'dead') return;
       if (state.turn !== 'dead' || state.turnCount < 3 || state.b2ForceUsedThisTurn) return;
+      if (state.b2ForceCount >= B2_MAX_FORCE_ATTEMPTS) return;
       const input = document.getElementById('chat-input');
       if (input && input.value.length > 0) {
         showToast('글자를 입력하기 전에만 시도할 수 있습니다.');
@@ -3162,24 +3283,19 @@
         return;
       }
 
-      const rateIdx = Math.min(state.b2ForceCount, B2_FORCE_RATES.length - 1);
-      const successChance = B2_FORCE_RATES[rateIdx];
       state.b2ForceUsedThisTurn = true;
       state.b2ForceCount++;
 
-      const roll = secureRandomInt(1000) / 1000;
-      const success = roll < successChance;
-
+      const success = (state.b2ForceCount >= B2_MAX_FORCE_ATTEMPTS);
       sendSyncMsg({ type: 'B2_FORCE_DOOR', count: state.b2ForceCount, success });
+      triggerKnobRattle();
 
       if (success) {
-        triggerDoorKickImpact(1.35);
-        showToast('문이 부서졌다!');
+        showToast('잠금이 풀렸다...');
         triggerEnding(3, false);
       } else {
-        triggerDoorKickImpact(1.15);
         const newLimit = getFakeCharLimit();
-        showToast(`문이 열리지 않았다... (글자 제한: ${newLimit}자)`);
+        showToast(`문고리가 걸려 있다... (${state.b2ForceCount}/${B2_MAX_FORCE_ATTEMPTS} · 글자 제한 ${newLimit}자)`);
         updateFakeInputControls();
       }
     }
@@ -3188,7 +3304,10 @@
     // 9. BRANCH 3: REALTIME CO-OP RESISTANCE (KNOB BRACE + 18x TYPING)
     // =========================================================================
     function buildBranch3Tasks() {
-      const mems = (state.memories || []).filter(Boolean).slice(0, 5);
+      const source = (state.livingMemories && state.livingMemories.length)
+        ? state.livingMemories
+        : state.memories;
+      const mems = (source || []).filter(Boolean).slice(0, 5);
       const items = [...mems, state.livingName || '상대'];
       const tasks = [];
       items.forEach(str => {
@@ -3767,54 +3886,28 @@
 
       const memWrap = document.getElementById('rep-memories');
       memWrap.innerHTML = '';
-      if (state.branch !== 3 && state.livingMemories.length && state.deadMemories.length) {
-        const count = Math.max(state.prompts.length, state.livingMemories.length, state.deadMemories.length);
-        for (let i = 0; i < count; i++) {
-          const qText = state.prompts[i] ? `${i + 1}. ${state.prompts[i]}` : `기억 ${i + 1}`;
-          const lAns = state.livingMemories[i] || '-';
-          const dAns = state.deadMemories[i] || '-';
-          const block = document.createElement('div');
-          block.className = 'border-b border-[#d2cdc0]/10 pb-1.5 last:border-b-0';
-          const qDiv = document.createElement('div');
-          qDiv.className = 'text-[10px] opacity-60 mb-0.5';
-          qDiv.textContent = qText;
-          const ansGrid = document.createElement('div');
-          ansGrid.className = 'grid grid-cols-2 gap-2 text-[11px]';
-          const lDiv = document.createElement('div');
-          lDiv.textContent = `${state.livingName}: ${lAns}`;
-          const dDiv = document.createElement('div');
-          if (isFakeDead) {
-            dDiv.innerHTML = `${state.deadName}<span class="dead-label">(가짜)</span>: `;
-            dDiv.appendChild(document.createTextNode(dAns));
-          } else {
-            dDiv.textContent = `${state.deadName}: ${dAns}`;
-          }
-          ansGrid.appendChild(lDiv);
-          ansGrid.appendChild(dDiv);
-          block.appendChild(qDiv);
-          block.appendChild(ansGrid);
-          memWrap.appendChild(block);
-        }
-      } else {
-        state.memories.forEach((m, i) => {
-          const item = document.createElement('div');
-          const qText = state.prompts[i] ? `${i + 1}. ${state.prompts[i]}` : `${i + 1}.`;
-          const qDiv = document.createElement('div');
-          qDiv.className = 'text-[10px] opacity-60';
-          qDiv.textContent = qText;
-          const aDiv = document.createElement('div');
-          aDiv.textContent = `→ ${m}`;
-          item.appendChild(qDiv);
-          item.appendChild(aDiv);
-          memWrap.appendChild(item);
-        });
-      }
+      const sheetMems = (state.livingMemories && state.livingMemories.length)
+        ? state.livingMemories
+        : state.memories;
+      sheetMems.forEach((m, i) => {
+        const item = document.createElement('div');
+        item.className = 'border-b border-[#d2cdc0]/10 pb-1.5 last:border-b-0';
+        const qText = state.prompts[i] ? `${i + 1}. ${state.prompts[i]}` : `${i + 1}.`;
+        const qDiv = document.createElement('div');
+        qDiv.className = 'text-[10px] opacity-60';
+        qDiv.textContent = qText;
+        const aDiv = document.createElement('div');
+        aDiv.textContent = `→ ${m}`;
+        item.appendChild(qDiv);
+        item.appendChild(aDiv);
+        memWrap.appendChild(item);
+      });
 
       const logHead = document.getElementById('rep-log-heading');
       const logBody = document.getElementById('rep-log-body');
       logBody.innerHTML = '';
 
-      if (state.branch === 3 || state.endingId === 5) {
+      if (state.endingId === 5) {
         logHead.textContent = '유언';
         const p = document.createElement('div');
         p.className = 'text-sm tracking-wide py-2';
@@ -4128,6 +4221,7 @@
       state.memories = [];
       state.livingMemories = [];
       state.deadMemories = [];
+      state.censoredLivingMemories = [];
       state.memoriesReady = { living: false, dead: false };
       state.endingId = null;
       state.lastWords = '';
@@ -4141,6 +4235,7 @@
       doorOpenTarget = 0;
       doorOpenAngle = 0;
       doorOpenSpeed = 2.4;
+      knobRattleIntensity = 0;
       crimsonTarget = 0;
       crimsonCurrent = 0;
       eyelidTarget = 0;
