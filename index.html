@@ -204,9 +204,6 @@
   <div id="top-left-controls" class="fixed top-3 left-3 z-30 flex items-center gap-1.5 pointer-events-auto">
     <button id="btn-palette" onclick="cyclePalette()" class="retro-btn text-[11px] px-2.5 py-1">PAPER 1-BIT</button>
     <button id="btn-mute" onclick="toggleMute()" class="retro-btn text-[11px] px-2.5 py-1">소리 켬</button>
-    <button id="btn-audio-load" onclick="document.getElementById('audio-file-input').click()" class="retro-btn text-[11px] px-2.5 py-1">음원 (0/4)</button>
-    <input id="audio-file-input" type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg" multiple class="hidden" onchange="handleManualAudioFiles(this.files)" />
-    <button id="btn-solo-swap" onclick="soloSwapPOV()" class="hidden retro-btn text-[11px] px-2.5 py-1">시점전환</button>
   </div>
 
   <!-- Toast Message -->
@@ -215,15 +212,7 @@
   <!-- ==================== 1. LOBBY SCREEN ==================== -->
   <section id="screen-lobby" class="ui-layer flex flex-col items-center justify-end pb-8 sm:pb-12 px-4">
     <div class="retro-box w-full max-w-md p-4 sm:p-5 pointer-events-auto">
-      <div class="flex items-center justify-end border-b border-[var(--fg)]/40 pb-2 mb-3">
-        <div class="flex gap-1">
-          <button id="tab-online" onclick="switchLobbyMode('online')" class="retro-btn text-xs px-2.5 py-1">2인 온라인</button>
-          <button id="tab-solo" onclick="switchLobbyMode('solo')" class="retro-btn text-xs px-2.5 py-1">혼자 테스트</button>
-        </div>
-      </div>
-
-      <!-- Online Mode Form -->
-      <div id="lobby-online-panel" class="space-y-3">
+      <div class="space-y-3">
         <div>
           <label class="block text-[11px] opacity-75 mb-1">이름</label>
           <input id="input-player-name" type="text" maxlength="12" autocomplete="off" placeholder="이름 입력" class="retro-input w-full px-3 py-2 text-xs" />
@@ -235,38 +224,6 @@
             <button onclick="joinOnlineRoom()" class="retro-btn flex-1 py-2 text-xs"><span class="dead-label">입장</span></button>
           </div>
         </div>
-      </div>
-
-      <!-- Solo Test Panel -->
-      <div id="lobby-solo-panel" class="hidden space-y-3">
-        <div class="grid grid-cols-2 gap-2">
-          <div>
-            <label class="block text-[11px] opacity-75 mb-1">산 사람</label>
-            <input id="solo-living-name" type="text" maxlength="12" value="윤서" class="retro-input w-full px-2.5 py-1.5 text-xs" />
-          </div>
-          <div>
-            <label class="block text-[11px] mb-1 dead-label">죽은 사람</label>
-            <input id="solo-dead-name" type="text" maxlength="12" value="도현" class="retro-input w-full px-2.5 py-1.5 text-xs" />
-          </div>
-        </div>
-        <div class="grid grid-cols-2 gap-2">
-          <div>
-            <label class="block text-[11px] opacity-75 mb-1">분기</label>
-            <select id="solo-branch" class="retro-input w-full px-2 py-1.5 text-xs">
-              <option value="1">1. 진짜</option>
-              <option value="2">2. 완전 악령</option>
-              <option value="3">3. 반만 먹힌 혼</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-[11px] opacity-75 mb-1">시작 시점</label>
-            <select id="solo-pov" class="retro-input w-full px-2 py-1.5 text-xs">
-              <option value="living">산 사람</option>
-              <option value="dead">죽은 사람</option>
-            </select>
-          </div>
-        </div>
-        <button onclick="startSoloTest()" class="retro-btn w-full py-2 text-xs">시작</button>
       </div>
     </div>
   </section>
@@ -306,7 +263,6 @@
         <div id="memory-prompts-container" class="space-y-2.5"></div>
         <div class="pt-2 flex gap-2">
           <button id="btn-submit-memories" onclick="submitMemories()" class="retro-btn flex-1 py-2 text-xs">완료</button>
-          <button onclick="fillSampleMemories()" class="retro-btn px-3 py-2 text-xs">예시</button>
         </div>
       </div>
       <div id="memories-wait-notice" class="hidden py-6 text-center text-xs opacity-80">상대가 기억을 적는 중...</div>
@@ -483,14 +439,13 @@
     };
 
     const state = {
-      mode: 'online',
       phase: 'lobby',
       roomCode: null,
       isHost: false,
       myRole: 'living',
       viewRole: 'living',
-      livingName: '윤서',
-      deadName: '도현',
+      livingName: '',
+      deadName: '',
       branch: 1,
       turn: 'living',
       turnCount: 0,
@@ -537,7 +492,7 @@
       el.textContent = msg;
       el.style.opacity = '1';
       clearTimeout(el._t);
-      el._t = setTimeout(() => { el.style.opacity = '0'; }, 2200);
+      el._t = setTimeout(() => { el.style.opacity = '0'; }, 2400);
     }
 
     // =========================================================================
@@ -559,7 +514,7 @@
     }
 
     // =========================================================================
-    // 3. AUDIO ENGINE (CUSTOM M4A/MP3 + NATURAL INDOOR MUFFLE + DOOR-OPEN CLEAR)
+    // 3. AUDIO ENGINE (AUTOMATIC PRELOAD + NATURAL INDOOR MUFFLE + DOOR-OPEN CLEAR)
     // =========================================================================
     let audioCtx = null;
     let masterGain = null;
@@ -581,21 +536,76 @@
     let activeKnockNodes = [];
     let thunderAllowed = true;
 
+    const rawAudioData = { rain: null, thunder: null, kick: null, knock: null };
     const customBuffers = { rain: null, thunder: null, kick: null, knock: null };
-    const loadedAudioKeys = new Set();
+    const decodingKeys = new Set();
+
+    const AUDIO_CANDIDATES = {
+      rain: [
+        'rain.m4a',
+        'Rain Sound Effect - Rain Sounds _ No copyright sound Effect.m4a',
+        'rain.mp3',
+        'rain.wav',
+        'rain sound.m4a'
+      ],
+      thunder: [
+        'thunder.m4a',
+        'Thunder Sound Effect.m4a',
+        'thunder.mp3',
+        'thunder.wav',
+        'thunder sound effect.m4a'
+      ],
+      kick: [
+        'door_kick.m4a',
+        'Door Kick Down Sound Effect.m4a',
+        'kick.m4a',
+        'door kick.m4a',
+        'door kick sound.m4a',
+        'kick.mp3'
+      ],
+      knock: [
+        'door_knock.m4a',
+        'Door Knock Sound Effect.m4a',
+        'knock.m4a',
+        'door knock.m4a',
+        'door knocking sound.m4a',
+        'knock.mp3'
+      ]
+    };
 
     function getTargetRainGain(isMuffled) {
       if (customBuffers.rain) {
-        // Boost user-uploaded rain clearly (strong & natural indoors, crisp outdoors)
         return isMuffled ? 1.85 : 2.05;
       }
-      // Keep fallback synthesized rain gentle so it never overpowers
       return isMuffled ? 0.55 : 0.78;
+    }
+
+    function preloadAudioFiles() {
+      Object.entries(AUDIO_CANDIDATES).forEach(async ([key, files]) => {
+        if (rawAudioData[key] || customBuffers[key]) return;
+        for (const fname of files) {
+          if (rawAudioData[key] || customBuffers[key]) break;
+          try {
+            const res = await fetch('./' + encodeURIComponent(fname));
+            if (res.ok) {
+              const ab = await res.arrayBuffer();
+              if (ab && ab.byteLength > 256) {
+                rawAudioData[key] = ab;
+                if (audioCtx && !customBuffers[key]) {
+                  decodeCustomAudio(key, ab);
+                }
+                break;
+              }
+            }
+          } catch (_) {}
+        }
+      });
     }
 
     function initAudio() {
       if (audioCtx) {
         if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        decodeAllPreloadedAudio();
         return;
       }
       try {
@@ -633,19 +643,19 @@
 
         startRain();
         scheduleNextThunder();
-        autoFetchCustomAudio();
+        decodeAllPreloadedAudio();
       } catch (e) {
         console.warn('Audio init skipped:', e);
       }
     }
 
-    function updateAudioLoadButton() {
-      const btn = document.getElementById('btn-audio-load');
-      if (!btn) return;
-      const count = loadedAudioKeys.size;
-      btn.textContent = `음원 (${count}/4)`;
-      if (count >= 4) btn.classList.add('hidden');
-      else btn.classList.remove('hidden');
+    function decodeAllPreloadedAudio() {
+      if (!audioCtx) return;
+      Object.keys(rawAudioData).forEach((key) => {
+        if (rawAudioData[key] && !customBuffers[key] && !decodingKeys.has(key)) {
+          decodeCustomAudio(key, rawAudioData[key]);
+        }
+      });
     }
 
     function trimAudioBuffer(buf, trimEnd = false, threshold = 0.008) {
@@ -704,74 +714,24 @@
     }
 
     async function decodeCustomAudio(key, arrayBuffer) {
-      if (!audioCtx) initAudio();
-      if (!audioCtx) return;
+      if (!audioCtx || customBuffers[key] || decodingKeys.has(key)) return;
+      decodingKeys.add(key);
       try {
         const raw = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
         if (key === 'rain') {
           const trimmed = trimAudioBuffer(raw, true, 0.004);
           customBuffers.rain = normalizeRainBuffer(trimmed);
-          loadedAudioKeys.add('rain');
-          // Immediately stop any fallback/previous rain and restart exclusively with custom rain
           stopRainNodes();
           if (rainActive) startRain();
         } else if (key === 'kick' || key === 'knock') {
           customBuffers[key] = trimAudioBuffer(raw, false, 0.012);
-          loadedAudioKeys.add(key);
         } else if (key === 'thunder') {
           customBuffers.thunder = raw;
-          loadedAudioKeys.add('thunder');
         }
-        updateAudioLoadButton();
       } catch (err) {
         console.warn('Decode failed for', key, err);
-      }
-    }
-
-    function classifyAudioFilename(name) {
-      const n = name.toLowerCase();
-      if (n.includes('rain')) return 'rain';
-      if (n.includes('thunder')) return 'thunder';
-      if (n.includes('kick')) return 'kick';
-      if (n.includes('knock')) return 'knock';
-      return null;
-    }
-
-    async function handleManualAudioFiles(fileList) {
-      if (!fileList || !fileList.length) return;
-      initAudio();
-      let matched = 0;
-      for (const file of fileList) {
-        const key = classifyAudioFilename(file.name);
-        if (!key) continue;
-        const buf = await file.arrayBuffer();
-        await decodeCustomAudio(key, buf);
-        matched++;
-      }
-      if (matched > 0) showToast(`음원 ${matched}개 적용됨`);
-      else showToast('파일명에 rain/thunder/kick/knock 포함 필요');
-    }
-
-    async function autoFetchCustomAudio() {
-      const candidates = {
-        rain: ['Rain Sound Effect - Rain Sounds _ No copyright sound Effect.m4a', 'rain.m4a', 'rain.mp3'],
-        thunder: ['Thunder Sound Effect.m4a', 'thunder.m4a', 'thunder.mp3'],
-        kick: ['Door Kick Down Sound Effect.m4a', 'door_kick.m4a', 'kick.mp3'],
-        knock: ['Door Knock Sound Effect.m4a', 'door_knock.m4a', 'knock.mp3']
-      };
-      for (const [key, files] of Object.entries(candidates)) {
-        if (customBuffers[key]) continue;
-        for (const fname of files) {
-          if (customBuffers[key]) break;
-          try {
-            const res = await fetch(encodeURI(fname));
-            if (res.ok && !customBuffers[key]) {
-              const ab = await res.arrayBuffer();
-              if (!customBuffers[key]) await decodeCustomAudio(key, ab);
-              break;
-            }
-          } catch (_) {}
-        }
+      } finally {
+        decodingKeys.delete(key);
       }
     }
 
@@ -1292,7 +1252,6 @@
     let dissolveCurrent = 0, dissolveTarget = 0;
     let redFootprintOverlay = 0;
 
-    // Ending 5 camera state (struggle -> collapse onto ground -> gasping & looking up at rain sky)
     const e5Cam = {
       active: false,
       targetZ: 1.48, curZ: 1.48,
@@ -1770,7 +1729,6 @@
         bushMeshes.push(bush);
       });
 
-      // Rain streaks (extend high overhead so looking up at the sky shows pouring rain)
       const rainCount = 620;
       const rainPos = new Float32Array(rainCount * 6);
       for (let i = 0; i < rainCount; i++) {
@@ -1875,7 +1833,6 @@
               col = mix(col, vec3(0.84, 0.09, 0.12), redBit);
             }
 
-            // Chunky 1-Bit Dithered Almond Eyelid (smooth closure all the way to pure black)
             if (uEyelid > 0.001) {
               vec2 lidPix = floor(pix * 0.5);
               vec2 lidUv = (lidPix * 2.0 + 1.0) / uResolution;
@@ -1890,7 +1847,6 @@
               col = mix(col, vec3(0.0), lidMask);
             }
 
-            // Ending 5 Bottom-Left to Top-Right Diagonal Dust Dissolve to White
             if (uDissolve > 0.001) {
               float diag = (vUv.x + vUv.y) * 0.5;
               float n1 = hash12(pix * 0.65);
@@ -1960,7 +1916,6 @@
       const crimsonRate = (crimsonTarget < crimsonCurrent) ? 0.34 : 2.4;
       crimsonCurrent += (crimsonTarget - crimsonCurrent) * Math.min(1, dt * crimsonRate);
 
-      // Smooth, uninterrupted eyelid closing & opening
       if (eyelidTarget > eyelidCurrent) {
         const closeSpeed = (state.phase === 'lastwords') ? 0.85 : 2.3;
         eyelidCurrent = Math.min(eyelidTarget, eyelidCurrent + dt * closeSpeed);
@@ -1979,14 +1934,12 @@
       if (doorPivot) doorPivot.rotation.y = doorOpenAngle;
       if (outDoorPivot) outDoorPivot.rotation.y = -doorOpenAngle;
 
-      // Branch 3 indoor knob visual degradation
       if (indoorKnobGroup) {
         const dmg = state.phase === 'branch3' ? (state.b3Damage / 100) : 0;
         indoorKnobGroup.rotation.z = -dmg * 0.48 + Math.sin(t * 24) * doorShakeIntensity * 0.14;
         indoorKnobGroup.position.y = 1.04 - dmg * 0.04;
       }
 
-      // Door kick impact decay
       doorShakeIntensity = Math.max(0, doorShakeIntensity - dt * 3.8);
       cameraKickZ += (0 - cameraKickZ) * Math.min(1, dt * 7.5);
       cameraKickTilt += (0 - cameraKickTilt) * Math.min(1, dt * 6.5);
@@ -1997,14 +1950,12 @@
         doorPivot.position.z = 0.02;
       }
 
-      // Lightning decay
       lightningIntensity = Math.max(0, lightningIntensity - dt * 3.2);
       if (peepholeGlowMesh) peepholeGlowMesh.material.opacity = lightningIntensity * 0.95;
       if (underDoorGlowMesh) underDoorGlowMesh.material.opacity = lightningIntensity * 0.85;
       if (indoorLightningLight) indoorLightningLight.intensity = lightningIntensity * 1.4;
       if (outdoorLightningLight) outdoorLightningLight.intensity = lightningIntensity * 3.2;
 
-      // Outdoor rain & bush animation
       if (outdoorGroup && outdoorGroup.visible) {
         if (rainDropsMesh) {
           const pos = rainDropsMesh.geometry.attributes.position.array;
@@ -2034,7 +1985,6 @@
         }
       }
 
-      // Camera positioning (natural breathing + Branch 3 kick + Ending 5 collapse, impact shake & gasping)
       const breathY = Math.sin(t * 1.45) * 0.012;
       if (e5Cam.active) {
         const k = 1 - Math.exp(-e5Cam.dampRate * dt);
@@ -2052,7 +2002,6 @@
         const swY = Math.cos(t * 3.1) * 0.045 * e5Cam.swayCur;
         const swRoll = Math.sin(t * 1.9) * 0.065 * e5Cam.swayCur;
 
-        // Violent impact camera shake
         const shk = e5Cam.shakeAmp * e5Cam.shakeAmp;
         const shX = (Math.random() * 2 - 1) * 0.16 * shk;
         const shY = (Math.random() * 2 - 1) * 0.14 * shk;
@@ -2060,7 +2009,6 @@
         const shYaw = (Math.random() * 2 - 1) * 0.16 * shk;
         const shRoll = (Math.random() * 2 - 1) * 0.28 * shk;
 
-        // Heavy gasping / chest-heaving tremor after falling
         const inhale = Math.pow(Math.max(0, Math.sin(e5Cam.gaspPhase)), 2.2);
         const gaspY = inhale * 0.048 * e5Cam.gaspAmp;
         const gaspPitch = (inhale - 0.35) * 0.11 * e5Cam.gaspAmp;
@@ -2118,7 +2066,7 @@
     }
 
     function sendSyncMsg(payload) {
-      if (state.mode !== 'online' || !state.roomCode) return;
+      if (!state.roomCode) return;
       const packet = { ...payload, _room: state.roomCode, _from: state.myRole };
       try { if (peerConn && peerConn.open) peerConn.send(packet); } catch (_) {}
       try { if (bcChannel) bcChannel.postMessage(packet); } catch (_) {}
@@ -2230,16 +2178,6 @@
     // =========================================================================
     // 6. LOBBY, WAITING ROOM & MEMORY SETUP
     // =========================================================================
-    function switchLobbyMode(mode) {
-      state.mode = mode;
-      document.getElementById('lobby-online-panel').classList.toggle('hidden', mode !== 'online');
-      document.getElementById('lobby-solo-panel').classList.toggle('hidden', mode !== 'solo');
-      document.getElementById('tab-online').style.background = (mode === 'online') ? 'var(--fg)' : 'var(--bg)';
-      document.getElementById('tab-online').style.color = (mode === 'online') ? 'var(--bg)' : 'var(--fg)';
-      document.getElementById('tab-solo').style.background = (mode === 'solo') ? 'var(--fg)' : 'var(--bg)';
-      document.getElementById('tab-solo').style.color = (mode === 'solo') ? 'var(--bg)' : 'var(--fg)';
-    }
-
     function generateRoomCode() {
       const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
       let out = '';
@@ -2254,7 +2192,6 @@
 
       cleanupNetwork();
       const code = generateRoomCode();
-      state.mode = 'online';
       state.phase = 'waiting';
       state.roomCode = code;
       state.isHost = true;
@@ -2262,12 +2199,16 @@
       state.viewRole = 'living';
       state.livingName = name;
       state.deadName = '';
+      state.briefingSeen = { living: false, dead: false };
 
       setupBroadcast(code);
       try {
         if (window.Peer) {
           peer = new Peer('zairai-room-' + code);
           peer.on('connection', (conn) => bindPeerConnection(conn));
+          peer.on('error', () => {
+            showToast('네트워크 연결 오류. 다시 시도해 주세요.');
+          });
         }
       } catch (_) {}
 
@@ -2285,7 +2226,6 @@
       if (code.length < 4) { showToast('방 코드를 입력하세요.'); return; }
 
       cleanupNetwork();
-      state.mode = 'online';
       state.phase = 'waiting';
       state.roomCode = code;
       state.isHost = false;
@@ -2293,6 +2233,7 @@
       state.viewRole = 'dead';
       state.deadName = name;
       state.livingName = '';
+      state.briefingSeen = { living: false, dead: false };
 
       setupBroadcast(code);
       sendSyncMsg({ type: 'JOIN_HELLO', deadName: name });
@@ -2300,8 +2241,15 @@
         if (window.Peer) {
           peer = new Peer();
           peer.on('open', () => {
-            const conn = peer.connect('zairai-room-' + code);
+            const conn = peer.connect('zairai-room-' + code, { reliable: true });
             bindPeerConnection(conn);
+          });
+          peer.on('error', (err) => {
+            if (err && err.type === 'peer-unavailable') {
+              showToast('방을 찾을 수 없습니다. 코드를 확인하세요.');
+            } else {
+              showToast('연결 오류. 다시 시도해 주세요.');
+            }
           });
         }
       } catch (_) {}
@@ -2328,6 +2276,16 @@
     function copyRoomCode() {
       const code = state.roomCode;
       if (!code) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code)
+          .then(() => showToast(`초대코드 [${code}] 복사됨`))
+          .catch(() => fallbackCopyCode(code));
+      } else {
+        fallbackCopyCode(code);
+      }
+    }
+
+    function fallbackCopyCode(code) {
       try {
         const ta = document.createElement('textarea');
         ta.value = code;
@@ -2353,7 +2311,6 @@
     function pickFivePrompts() {
       const pool = [...MEMORY_PROMPTS_CORE];
       const extras = [...MEMORY_PROMPTS_EXTRA].sort(() => Math.random() - 0.5);
-      // Keep 3~5 core prompts and mix 0~2 extra prompts randomly
       const replaceCount = Math.floor(Math.random() * 3);
       for (let i = 0; i < replaceCount; i++) {
         const idx = Math.floor(Math.random() * pool.length);
@@ -2381,40 +2338,12 @@
       enterMemoriesOrSkip();
     }
 
-    function startSoloTest() {
-      initAudio();
-      const lName = document.getElementById('solo-living-name').value.trim();
-      const dName = document.getElementById('solo-dead-name').value.trim();
-      if (!lName || !dName) { showToast('이름을 모두 입력하세요.'); return; }
-
-      state.mode = 'solo';
-      state.livingName = lName;
-      state.deadName = dName;
-      state.branch = parseInt(document.getElementById('solo-branch').value, 10);
-      state.myRole = document.getElementById('solo-pov').value;
-      state.viewRole = state.myRole;
-      state.prompts = pickFivePrompts();
-      state.briefingSeen = { living: false, dead: false };
-
-      document.getElementById('btn-solo-swap').classList.remove('hidden');
-      document.getElementById('screen-lobby').classList.add('hidden');
-      updateLobbyVisuals();
-
-      if (state.branch === 3 && state.viewRole === 'living') {
-        state.memories = ['바닷가', '옥상', '잘 자', '비 냄새', '낮은 목소리'];
-        startBranch3Play();
-      } else {
-        openMemorySetupScreen();
-      }
-    }
-
     function enterMemoriesOrSkip() {
       document.getElementById('screen-lobby').classList.add('hidden');
       document.getElementById('screen-waiting').classList.add('hidden');
       updateLobbyVisuals();
 
       if (state.branch === 3 && state.myRole === 'living') {
-        // In Branch 3, living player waits while dead player writes memories
         state.phase = 'memories';
         document.getElementById('screen-memories').classList.remove('hidden');
         document.getElementById('memories-form-wrap').classList.add('hidden');
@@ -2447,14 +2376,6 @@
       });
     }
 
-    function fillSampleMemories() {
-      const samples = ['바닷가', '옥상 벤치', '조심히 들어가', '비 오는 날 풀 냄새', '차분하고 낮은 목소리'];
-      samples.forEach((s, i) => {
-        const el = document.getElementById(`mem-input-${i}`);
-        if (el) el.value = s;
-      });
-    }
-
     function checkBothMemoriesReady() {
       if (state.phase !== 'memories') return;
       if (state.memoriesReady.living && state.memoriesReady.dead) {
@@ -2473,36 +2394,26 @@
       }
       state.memories = vals;
 
-      if (state.mode === 'online') {
-        if (state.myRole === 'living') {
-          state.livingMemories = vals;
-          state.memoriesReady.living = true;
-        } else {
-          state.deadMemories = vals;
-          state.memoriesReady.dead = true;
-        }
-        sendSyncMsg({ type: 'MEMORIES_READY', role: state.myRole, memories: vals });
-
-        if (state.branch === 3) {
-          document.getElementById('screen-memories').classList.add('hidden');
-          startBranch3Play();
-        } else if (state.memoriesReady.living && state.memoriesReady.dead) {
-          document.getElementById('screen-memories').classList.add('hidden');
-          startMainPlay();
-        } else {
-          document.getElementById('memories-form-wrap').classList.add('hidden');
-          const waitEl = document.getElementById('memories-wait-notice');
-          waitEl.textContent = '상대가 기억을 다 적기를 기다리는 중...';
-          waitEl.classList.remove('hidden');
-        }
-        return;
-      }
-
-      document.getElementById('screen-memories').classList.add('hidden');
-      if (state.branch === 3) {
-        startBranch3Play();
+      if (state.myRole === 'living') {
+        state.livingMemories = vals;
+        state.memoriesReady.living = true;
       } else {
+        state.deadMemories = vals;
+        state.memoriesReady.dead = true;
+      }
+      sendSyncMsg({ type: 'MEMORIES_READY', role: state.myRole, memories: vals });
+
+      if (state.branch === 3) {
+        document.getElementById('screen-memories').classList.add('hidden');
+        startBranch3Play();
+      } else if (state.memoriesReady.living && state.memoriesReady.dead) {
+        document.getElementById('screen-memories').classList.add('hidden');
         startMainPlay();
+      } else {
+        document.getElementById('memories-form-wrap').classList.add('hidden');
+        const waitEl = document.getElementById('memories-wait-notice');
+        waitEl.textContent = '상대가 기억을 다 적기를 기다리는 중...';
+        waitEl.classList.remove('hidden');
       }
     }
 
@@ -2543,7 +2454,7 @@
     // =========================================================================
     function startMainPlay() {
       state.phase = 'playing';
-      state.turn = (state.mode === 'solo') ? state.viewRole : 'living';
+      state.turn = 'living';
       state.turnCount = 0;
       state.logs = [];
       doorOpenTarget = 0;
@@ -2565,7 +2476,6 @@
       ensureRainContinuous();
       startIntermittentKnocking();
 
-      // Populate small memories box (Branch 1 & 2 only)
       const memBox = document.getElementById('hud-memories-box');
       const memList = document.getElementById('hud-memories-list');
       memList.innerHTML = '';
@@ -2599,14 +2509,12 @@
       silBtn.disabled = !isMyTurn;
       input.placeholder = isMyTurn ? '말을 건넨다...' : '상대의 말을 기다리는 중...';
 
-      // Refuse button appears on Living POV from turn 3 onwards (even with silence)
       if (isLivingView && state.turnCount >= 3) {
         refuseBtn.classList.remove('hidden');
       } else {
         refuseBtn.classList.add('hidden');
       }
 
-      // Render mini log
       const logBox = document.getElementById('hud-mini-log');
       logBox.innerHTML = '';
       state.logs.forEach(entry => {
@@ -2616,7 +2524,6 @@
       });
       logBox.scrollTop = logBox.scrollHeight;
 
-      // Render latest opponent & my bubbles
       const oppRole = isLivingView ? 'dead' : 'living';
       const lastOpp = [...state.logs].reverse().find(l => l.senderRole === oppRole);
       const lastMe = [...state.logs].reverse().find(l => l.senderRole === state.viewRole);
@@ -2654,23 +2561,15 @@
       state.turnCount++;
       state.turn = (senderRole === 'living') ? 'dead' : 'living';
 
-      if (!fromRemote && state.mode === 'online') {
+      if (!fromRemote) {
         sendSyncMsg({ type: 'CHAT_MSG', senderRole, senderName, text });
       }
 
       renderMainHUD();
 
-      // Living says "들어와" -> opens door!
       if (senderRole === 'living' && text.replace(/\s+/g, '').includes('들어와')) {
         const endId = (state.branch === 1) ? 1 : 3;
         triggerEnding(endId, fromRemote);
-        return;
-      }
-
-      if (state.mode === 'solo' && !fromRemote) {
-        setTimeout(() => {
-          if (state.phase === 'playing') soloSwapPOV();
-        }, 420);
       }
     }
 
@@ -2683,36 +2582,16 @@
     function receiveSilenceTurn(nextTurn, fromRemote) {
       state.turnCount++;
       state.turn = nextTurn;
-      if (!fromRemote && state.mode === 'online') {
+      if (!fromRemote) {
         sendSyncMsg({ type: 'SILENCE_TURN', nextTurn });
       }
       renderMainHUD();
-
-      if (state.mode === 'solo' && !fromRemote) {
-        setTimeout(() => {
-          if (state.phase === 'playing') soloSwapPOV();
-        }, 280);
-      }
     }
 
     function handleRefuseDoor() {
       if (state.phase !== 'playing' || state.viewRole !== 'living') return;
       const endId = (state.branch === 1) ? 2 : 4;
       triggerEnding(endId, false);
-    }
-
-    function soloSwapPOV() {
-      if (state.mode !== 'solo') return;
-      state.viewRole = (state.viewRole === 'living') ? 'dead' : 'living';
-      setSceneView(state.viewRole === 'living' ? 'indoor' : 'outdoor', false);
-
-      if (state.phase === 'playing') {
-        renderMainHUD();
-        showRoleBriefingIfNeeded(state.viewRole);
-      } else if (state.phase === 'branch3') {
-        updateBranch3POV();
-        showRoleBriefingIfNeeded(state.viewRole);
-      }
     }
 
     // =========================================================================
@@ -2741,13 +2620,11 @@
       state.b3CalmUntil = performance.now() + 2600;
       state.b3Echoes = [];
       state.b3LastKickTime = performance.now();
-      state.b3NextVirtualEcho = performance.now() + 2000;
       state.b3Ended = false;
       state.logs = [];
       stopIntermittentKnocking(true);
       ensureRainContinuous();
 
-      // Clear any leftover ending visual states
       e5Cam.active = false;
       doorOpenTarget = 0;
       doorOpenAngle = 0;
@@ -2780,7 +2657,6 @@
       setSceneView(isLiving ? 'indoor' : 'outdoor', false);
       document.getElementById('b3-living-panel').classList.toggle('hidden', !isLiving);
       document.getElementById('b3-dead-panel').classList.toggle('hidden', isLiving);
-      // Echo bubbles are strictly for the Living POV only
       document.getElementById('b3-living-echoes').classList.toggle('hidden', !isLiving);
 
       if (isLiving) {
@@ -2802,7 +2678,7 @@
       if (idx >= state.b3Tasks.length) {
         if (b3LoopHandle) { clearInterval(b3LoopHandle); b3LoopHandle = null; }
         state.b3Ended = true;
-        if (state.mode === 'online') sendSyncMsg({ type: 'B3_SUCCESS' });
+        sendSyncMsg({ type: 'B3_SUCCESS' });
         openLastWordsPhase(false);
         return;
       }
@@ -2844,7 +2720,6 @@
       const el = document.createElement('div');
       el.className = 'b3-echo-bubble';
       el.textContent = text;
-      // Scatter randomly around the front door center area (never top-left)
       const leftPct = 26 + Math.random() * 44;
       const topPct = 20 + Math.random() * 42;
       el.style.left = `${leftPct}%`;
@@ -2856,7 +2731,7 @@
     function handleLivingBrace() {
       if (state.phase !== 'branch3' || state.viewRole !== 'living' || state.b3Ended) return;
       state.b3Damage = Math.max(0, state.b3Damage - 4.4);
-      if (state.mode === 'online') sendSyncMsg({ type: 'B3_DAMAGE', damage: state.b3Damage });
+      sendSyncMsg({ type: 'B3_DAMAGE', damage: state.b3Damage });
       updateBranch3UI();
     }
 
@@ -2869,20 +2744,14 @@
 
       if (val === target) {
         state.b3CalmUntil = performance.now() + 2600;
-        if (state.mode === 'solo') {
-          addLivingEchoBubble(val);
-        } else if (state.mode === 'online') {
-          sendSyncMsg({ type: 'B3_ECHO', text: val });
-        }
+        sendSyncMsg({ type: 'B3_ECHO', text: val });
         loadBranch3Task(state.b3TaskIndex + 1);
       } else {
         inp.value = '';
         state.b3Damage = Math.min(100, state.b3Damage + 9);
         triggerDoorKickImpact(1.1);
-        if (state.mode === 'online') {
-          sendSyncMsg({ type: 'B3_KICK', strength: 1.1 });
-          sendSyncMsg({ type: 'B3_DAMAGE', damage: state.b3Damage });
-        }
+        sendSyncMsg({ type: 'B3_KICK', strength: 1.1 });
+        sendSyncMsg({ type: 'B3_DAMAGE', damage: state.b3Damage });
       }
       updateBranch3UI();
     }
@@ -2899,51 +2768,27 @@
       const dt = 0.05;
       const now = performance.now();
 
-      // Online Living or Solo Living POV: high-pressure continuous knob damage
-      if ((state.mode === 'online' && state.myRole === 'living') || (state.mode === 'solo' && state.viewRole === 'living')) {
+      if (state.myRole === 'living') {
         const pressure = (now > state.b3CalmUntil) ? 14.5 : 8.5;
         state.b3Damage = Math.min(100, state.b3Damage + pressure * dt);
-        if (state.mode === 'online') sendSyncMsg({ type: 'B3_DAMAGE', damage: state.b3Damage });
-
-        // In Solo Living test, simulate the Dead partner typing memories periodically
-        if (state.mode === 'solo' && now >= state.b3NextVirtualEcho) {
-          state.b3NextVirtualEcho = now + 2200;
-          const taskText = state.b3Tasks[state.b3TaskIndex];
-          if (taskText) {
-            state.b3CalmUntil = now + 2000;
-            addLivingEchoBubble(taskText);
-            loadBranch3Task(state.b3TaskIndex + 1);
-            if (state.b3Ended) return;
-          }
-        }
-      } else if (state.mode === 'solo' && state.viewRole === 'dead') {
-        // In Solo Dead test, virtual Living partner holds the doorknob unless Dead stalls/fails
-        if (now <= state.b3CalmUntil) {
-          state.b3Damage = Math.max(0, state.b3Damage - 2.0 * dt);
-        } else {
-          state.b3Damage = Math.min(100, state.b3Damage + 1.8 * dt);
-        }
+        sendSyncMsg({ type: 'B3_DAMAGE', damage: state.b3Damage });
       }
 
-      // Periodic door kicks while demon is not suppressed
       if (now > state.b3CalmUntil && now - state.b3LastKickTime > 2100) {
         state.b3LastKickTime = now;
-        if (state.mode === 'solo' || state.myRole === 'dead') {
+        if (state.myRole === 'dead') {
           triggerDoorKickImpact(0.95);
-          if (state.mode === 'online') sendSyncMsg({ type: 'B3_KICK', strength: 0.95 });
+          sendSyncMsg({ type: 'B3_KICK', strength: 0.95 });
         }
       }
 
-      // Dead typing timer
       if (state.viewRole === 'dead') {
         state.b3TimerLeft -= dt;
         if (state.b3TimerLeft <= 0) {
           state.b3Damage = Math.min(100, state.b3Damage + 16);
           triggerDoorKickImpact(1.2);
-          if (state.mode === 'online') {
-            sendSyncMsg({ type: 'B3_KICK', strength: 1.2 });
-            sendSyncMsg({ type: 'B3_DAMAGE', damage: state.b3Damage });
-          }
+          sendSyncMsg({ type: 'B3_KICK', strength: 1.2 });
+          sendSyncMsg({ type: 'B3_DAMAGE', damage: state.b3Damage });
           state.b3TimerLeft = state.b3TimerMax;
           document.getElementById('b3-typing-input').value = '';
         }
@@ -2970,13 +2815,10 @@
       document.getElementById('branch3-hud').classList.add('hidden');
       clearEndingTimeouts();
 
-      // Smooth 1-bit dithered almond eyelid closes fully to pure black (~1.18s)
       eyelidTarget = 1.0;
 
-      const isDeadPOV = (state.mode === 'online') ? (state.myRole === 'dead') : (state.viewRole === 'dead');
-
       scheduleEnding(() => {
-        if (isDeadPOV) {
+        if (state.myRole === 'dead') {
           const ov = document.getElementById('overlay-last-words');
           const stage = document.getElementById('lw-caret-stage');
           const inp = document.getElementById('lw-hidden-input');
@@ -2986,15 +2828,10 @@
           stage.style.opacity = '0';
           ov.classList.remove('hidden');
 
-          // 1 second of pure darkness before caret appears
           scheduleEnding(() => {
             stage.style.opacity = '1';
             inp.focus();
           }, 1000);
-        } else if (state.mode === 'solo') {
-          // Solo living test: brief dark pause then auto-proceed with sample last words
-          state.lastWords = '미안해... 잘 지내.';
-          scheduleEnding(() => startEnding5Sequence(), 2200);
         }
       }, 1250);
     }
@@ -3005,9 +2842,7 @@
       const text = inp.value.trim() || '...';
       state.lastWords = text;
       document.getElementById('overlay-last-words').classList.add('hidden');
-      if (state.mode === 'online') {
-        sendSyncMsg({ type: 'B3_LAST_WORDS', text });
-      }
+      sendSyncMsg({ type: 'B3_LAST_WORDS', text });
       startEnding5Sequence();
     }
 
@@ -3062,7 +2897,7 @@
       state.endingId = endingId;
       state.finishedAt = new Date().toLocaleString('ko-KR');
 
-      if (!fromRemote && state.mode === 'online') {
+      if (!fromRemote) {
         sendSyncMsg({ type: 'TRIGGER_ENDING', endingId });
       }
 
@@ -3082,12 +2917,9 @@
         footprintMeshes.forEach(m => { m.material.opacity = 0; });
       }
       resetEndingOverlay();
-
-      // Stop knocking immediately in all endings (Ending 4 uses kick instead)
       stopIntermittentKnocking(true);
 
       if (endingId === 1) {
-        // Ending 1: Door opens wide (muffle cleared), footsteps + hug, slow white fade
         playDoorOpenSound(false);
         doorOpenSpeed = 1.8;
         doorOpenTarget = 1.48;
@@ -3099,14 +2931,12 @@
         scheduleEnding(() => fadeEndingOverlay('#f4f2ec', 2600), 2700);
         scheduleEnding(() => revealEndingTitle(1), 5400);
       } else if (endingId === 2) {
-        // Ending 2: Refuse real dead -> receding footsteps -> slow black fade
         scheduleEnding(() => playFootstep(0.42, true), 600);
         scheduleEnding(() => playFootstep(0.30, true), 1450);
         scheduleEnding(() => playFootstep(0.18, true), 2300);
         scheduleEnding(() => fadeEndingOverlay('#050506', 2500), 2600);
         scheduleEnding(() => revealEndingTitle(2), 5200);
       } else if (endingId === 3) {
-        // Ending 3: Silence rain/thunder -> door opens very slowly -> red bare footprints step in -> black fade -> red title
         stopRainImmediately();
         setSceneView('indoor', true);
         playDoorOpenSound(true);
@@ -3125,7 +2955,6 @@
         scheduleEnding(() => fadeEndingOverlay('#040405', 2400), 6100);
         scheduleEnding(() => revealEndingTitle(3), 8600);
       } else if (endingId === 4) {
-        // Ending 4: Refuse demon -> 1 heavy door kick -> receding footsteps -> 2.6s black & rain fade
         scheduleEnding(() => triggerDoorKickImpact(1.15), 450);
         scheduleEnding(() => playFootstep(0.45, true), 1500);
         scheduleEnding(() => playFootstep(0.30, true), 2250);
@@ -3155,21 +2984,18 @@
       document.getElementById('e5-words-overlay').classList.add('hidden');
       resetEndingOverlay();
 
-      // Ensure Ending 3 states are completely cleared
       doorOpenTarget = 0;
       doorOpenAngle = 0;
       redFootprintOverlay = 0;
       footprintMeshes.forEach(m => { m.material.opacity = 0; });
 
-      // Both players share Dead POV outdoors for Ending 5
       setSceneView('outdoor', false);
       document.body.classList.remove('crimson-mode');
       crimsonCurrent = 1.0;
-      crimsonTarget = 0.0; // slowly drains crimson
+      crimsonTarget = 0.0;
       dissolveCurrent = 0;
       dissolveTarget = 0;
 
-      // Initialize Ending 5 camera right in front of the door
       e5Cam.active = true;
       e5Cam.curZ = e5Cam.targetZ = 1.48;
       e5Cam.curY = e5Cam.targetY = 1.54;
@@ -3184,11 +3010,9 @@
       e5Cam.gaspTarget = 0;
       e5Cam.gaspPhase = 0;
 
-      // 1. Eyes snap open while staggering & crimson slowly drains
       eyelidCurrent = 1.0;
       eyelidTarget = 0.0;
 
-      // 2. Rapid blinks & violent struggle/resistance against the demon
       scheduleEnding(() => {
         eyelidTarget = 0.72;
         e5Cam.dampRate = 3.2;
@@ -3208,7 +3032,6 @@
         playFootstep(0.46, true);
       }, 2200);
 
-      // 3. Legs buckle, loses balance pitching downward & sideways
       scheduleEnding(() => {
         eyelidTarget = 0.75;
         e5Cam.dampRate = 4.4;
@@ -3221,7 +3044,6 @@
       }, 3050);
       scheduleEnding(() => { eyelidTarget = 0.0; }, 3420);
 
-      // 4. Hard collapse onto the wet ground ("우당탕") with violent camera shake
       scheduleEnding(() => {
         playBodyCollapseSound();
         e5Cam.dampRate = 9.8;
@@ -3234,7 +3056,6 @@
         e5Cam.swayAmp = 0.45;
       }, 3750);
 
-      // Secondary bounce & rolling onto back looking up into the pouring rain
       scheduleEnding(() => {
         e5Cam.dampRate = 3.4;
         e5Cam.targetY = 0.26;
@@ -3247,7 +3068,6 @@
         e5Cam.swayAmp = 0.18;
       }, 4220);
 
-      // 5. Lying on the ground gasping heavily with multiple struggling blinks
       scheduleEnding(() => { eyelidTarget = 0.88; }, 4750);
       scheduleEnding(() => { eyelidTarget = 0.0; }, 5200);
 
@@ -3279,7 +3099,6 @@
       }, 9850);
       scheduleEnding(() => { eyelidTarget = 0.0; }, 10400);
 
-      // 6. 4.5s hesitation -> slowly type last words + simultaneous bottom-left to top-right dust dissolve
       scheduleEnding(() => {
         const wordsOv = document.getElementById('e5-words-overlay');
         const wordsBox = document.getElementById('e5-words-box');
@@ -3287,7 +3106,6 @@
         wordsBox.style.opacity = '1';
         wordsOv.classList.remove('hidden');
 
-        // Start very slow diagonal dust dissolve to white
         dissolveTarget = 1.0;
 
         const text = state.lastWords || '...';
@@ -3300,7 +3118,6 @@
             const delay = (ch === '.' || ch === '…') ? 540 : 250;
             scheduleEnding(typeNext, delay);
           } else {
-            // After typing finishes, hold briefly then complete white fade & show Ending 5 title
             scheduleEnding(() => {
               wordsBox.style.transition = 'opacity 1.8s ease';
               wordsBox.style.opacity = '0';
@@ -3316,8 +3133,8 @@
       }, 14800);
     }
 
-// =========================================================================
-// 12. REPORT SCREEN & STATIC MONOCHROME DITHERED FLOWERS
+    // =========================================================================
+    // 12. REPORT SCREEN & STATIC MONOCHROME DITHERED FLOWERS
     // =========================================================================
     function openReport() {
       state.phase = 'report';
@@ -3332,7 +3149,7 @@
 
       const memUl = document.getElementById('rep-memories');
       memUl.innerHTML = '';
-      if (state.mode === 'online' && state.branch !== 3 && state.livingMemories.length && state.deadMemories.length) {
+      if (state.branch !== 3 && state.livingMemories.length && state.deadMemories.length) {
         const wrap = document.createElement('div');
         wrap.className = 'grid grid-cols-2 gap-3';
         const makeCol = (label, arr) => {
@@ -3389,7 +3206,6 @@
       canvas.width = W;
       canvas.height = H;
 
-      // Offscreen grayscale drawing canvas
       const off = document.createElement('canvas');
       off.width = W;
       off.height = H;
@@ -3400,7 +3216,6 @@
       const cx = W * 0.5;
       const cy = H * 0.44;
 
-      // Helper for shaded stem & leaves
       const drawStem = (x1, y1, x2, y2, curveX = 0) => {
         ctx.strokeStyle = '#6e6e6e';
         ctx.lineWidth = 4;
@@ -3428,7 +3243,6 @@
       };
 
       if (flowerType === 'chrysanthemum') {
-        // Ending 1: White Chrysanthemum (layered radiating slender petals)
         drawStem(cx, cy + 16, cx + 6, H - 14, -8);
         drawLeaf(cx + 1, cy + 72, -0.65, 42, 13);
         drawLeaf(cx + 3, cy + 92, 2.55, 38, 12);
@@ -3459,14 +3273,12 @@
         ctx.arc(cx, cy, 8, 0, Math.PI * 2);
         ctx.fill();
       } else if (flowerType === 'spiderlily') {
-        // Ending 2: Red Spider Lily (상사화 - recurved narrow petals & long sweeping stamens)
         drawStem(cx, cy + 12, cx - 4, H - 14, 10);
         const florets = [-0.55, 0, 0.55];
         florets.forEach((offA) => {
           ctx.save();
           ctx.translate(cx, cy + 4);
           ctx.rotate(offA);
-          // Recurved petals
           for (let i = 0; i < 6; i++) {
             const a = -Math.PI * 0.85 + (i / 5) * Math.PI * 1.1;
             ctx.save();
@@ -3479,7 +3291,6 @@
             ctx.stroke();
             ctx.restore();
           }
-          // Long dramatic stamens
           for (let s = 0; s < 5; s++) {
             const sa = -Math.PI * 0.72 + (s / 4) * Math.PI * 0.75;
             ctx.save();
@@ -3499,7 +3310,6 @@
           ctx.restore();
         });
       } else if (flowerType === 'tuberose') {
-        // Ending 3: Tuberose (튜베로즈 - tall stalk with alternating 6-petal star blossoms & buds)
         drawStem(cx, 38, cx + 2, H - 12, -6);
         const drawStarBlossom = (bx, by, scale, dir) => {
           ctx.save();
@@ -3526,7 +3336,6 @@
         drawStarBlossom(cx + 22, cy + 16, 1.02, 1);
         drawStarBlossom(cx - 18, cy - 16, 0.90, -1);
         drawStarBlossom(cx + 15, cy - 44, 0.74, 1);
-        // Top buds
         ctx.fillStyle = '#d4d4d4';
         ctx.beginPath();
         ctx.ellipse(cx - 4, 52, 6, 13, -0.2, 0, Math.PI * 2);
@@ -3535,13 +3344,11 @@
         ctx.ellipse(cx + 4, 38, 5, 10, 0.15, 0, Math.PI * 2);
         ctx.fill();
       } else if (flowerType === 'egret') {
-        // Ending 4: White Egret Orchid (해오라비난초 - flying egret silhouette with fringed wings)
         drawStem(cx, cy + 28, cx + 4, H - 14, -10);
         drawLeaf(cx + 1, cy + 92, -0.5, 44, 9);
 
         ctx.save();
         ctx.translate(cx, cy);
-        // Fringed left & right wings
         [-1, 1].forEach(side => {
           ctx.save();
           ctx.scale(side, 1);
@@ -3551,7 +3358,6 @@
           ctx.bezierCurveTo(22, -30, 62, -34, 78, -8);
           ctx.bezierCurveTo(64, 14, 30, 18, 4, 12);
           ctx.fill();
-          // Wing fringe feathers
           ctx.strokeStyle = '#f2f2f2';
           ctx.lineWidth = 2.2;
           for (let f = 0; f < 9; f++) {
@@ -3565,7 +3371,6 @@
           }
           ctx.restore();
         });
-        // Egret body, neck & head
         ctx.fillStyle = '#f5f5f5';
         ctx.beginPath();
         ctx.ellipse(0, 10, 11, 18, 0, 0, Math.PI * 2);
@@ -3575,7 +3380,6 @@
         ctx.quadraticCurveTo(0, -34, 0, -44);
         ctx.quadraticCurveTo(6, -30, 5, -4);
         ctx.fill();
-        // Tail
         ctx.fillStyle = '#cfcfcf';
         ctx.beginPath();
         ctx.moveTo(-6, 22);
@@ -3584,7 +3388,6 @@
         ctx.fill();
         ctx.restore();
       } else {
-        // Ending 5: Forget-Me-Not (물망초 - cluster of delicate 5-petal blossoms with bright center ring)
         drawStem(cx, cy + 20, cx - 2, H - 14, 8);
         drawLeaf(cx - 1, cy + 78, -0.7, 40, 13);
         drawLeaf(cx, cy + 94, 2.45, 38, 12);
@@ -3622,7 +3425,6 @@
         blossoms.forEach(([bx, by, br]) => drawFMN(bx, by, br));
       }
 
-      // Apply clean 8x8 Bayer monochrome dithering (pure black background stays pure black)
       const bayer8 = [
         [0,32,8,40,2,34,10,42],
         [48,16,56,24,50,18,58,26],
@@ -3692,7 +3494,7 @@
       [
         'screen-waiting', 'screen-memories', 'overlay-role-briefing',
         'game-hud', 'branch3-hud', 'overlay-last-words',
-        'e5-words-overlay', 'overlay-ending', 'screen-report', 'btn-solo-swap'
+        'e5-words-overlay', 'overlay-ending', 'screen-report'
       ].forEach(id => document.getElementById(id).classList.add('hidden'));
 
       resetEndingOverlay();
@@ -3704,7 +3506,6 @@
     }
 
     function bindGlobalInputs() {
-      // Chat input Enter
       const chatInput = document.getElementById('chat-input');
       chatInput.addEventListener('compositionstart', () => { isTypingComposing = true; });
       chatInput.addEventListener('compositionend', () => { isTypingComposing = false; });
@@ -3715,7 +3516,6 @@
         }
       });
 
-      // Branch 3 Dead typing Enter
       const b3Input = document.getElementById('b3-typing-input');
       let b3Composing = false;
       b3Input.addEventListener('compositionstart', () => { b3Composing = true; });
@@ -3727,7 +3527,6 @@
         }
       });
 
-      // Branch 3 Living Spacebar brace (ignore key auto-repeat)
       window.addEventListener('keydown', (e) => {
         if (state.phase === 'branch3' && state.viewRole === 'living') {
           if (e.code === 'Space' && !e.repeat) {
@@ -3737,7 +3536,6 @@
         }
       });
 
-      // Last Words hidden input mirroring & Enter submit
       const lwInput = document.getElementById('lw-hidden-input');
       const lwDisp = document.getElementById('lw-display-text');
       let lwComposing = false;
@@ -3759,7 +3557,6 @@
         lwInput.focus();
       });
 
-      // Unlock Web Audio on first gesture
       const unlock = () => {
         initAudio();
         window.removeEventListener('pointerdown', unlock);
@@ -3771,10 +3568,10 @@
 
     window.onload = function () {
       applyPaletteToCSS(PALETTES[0]);
-      switchLobbyMode('online');
       init3DScene();
       bindGlobalInputs();
       updateLobbyVisuals();
+      preloadAudioFiles();
       animate();
     };
   </script>
