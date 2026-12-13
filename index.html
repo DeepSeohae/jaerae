@@ -514,7 +514,7 @@
     }
 
     // =========================================================================
-    // 3. AUDIO ENGINE (AUTOMATIC PRELOAD + NATURAL INDOOR MUFFLE + DOOR-OPEN CLEAR)
+    // 3. AUDIO ENGINE (AUTO PRELOAD + GITHUB PAGES DISCOVERY + NATURAL MUFFLE)
     // =========================================================================
     let audioCtx = null;
     let masterGain = null;
@@ -546,14 +546,16 @@
         'Rain Sound Effect - Rain Sounds _ No copyright sound Effect.m4a',
         'rain.mp3',
         'rain.wav',
-        'rain sound.m4a'
+        'rain sound.m4a',
+        'Rain Sound.m4a'
       ],
       thunder: [
         'thunder.m4a',
         'Thunder Sound Effect.m4a',
         'thunder.mp3',
         'thunder.wav',
-        'thunder sound effect.m4a'
+        'thunder sound effect.m4a',
+        'thunder sound.m4a'
       ],
       kick: [
         'door_kick.m4a',
@@ -561,6 +563,7 @@
         'kick.m4a',
         'door kick.m4a',
         'door kick sound.m4a',
+        'Door Kick Sound.m4a',
         'kick.mp3'
       ],
       knock: [
@@ -569,6 +572,7 @@
         'knock.m4a',
         'door knock.m4a',
         'door knocking sound.m4a',
+        'Door Knocking Sound.m4a',
         'knock.mp3'
       ]
     };
@@ -580,26 +584,107 @@
       return isMuffled ? 0.55 : 0.78;
     }
 
-    function preloadAudioFiles() {
-      Object.entries(AUDIO_CANDIDATES).forEach(async ([key, files]) => {
+    function classifyAudioFilename(name) {
+      const n = (name || '').toLowerCase();
+      if (!/\.(m4a|mp3|wav|ogg|aac|webm)$/i.test(n)) return null;
+      if (n.includes('rain') || n.includes('빗소리') || n.includes('비')) return 'rain';
+      if (n.includes('thunder') || n.includes('천둥') || n.includes('번개')) return 'thunder';
+      if (n.includes('kick') || n.includes('차') || n.includes('slam')) return 'kick';
+      if (n.includes('knock') || n.includes('노크')) return 'knock';
+      return null;
+    }
+
+    async function tryFetchAudioUrl(key, url) {
+      if (rawAudioData[key] || customBuffers[key]) return true;
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return false;
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('text/html')) return false;
+        const ab = await res.arrayBuffer();
+        if (ab && ab.byteLength > 256) {
+          rawAudioData[key] = ab;
+          console.info('[再來 Audio] Loaded:', key, url);
+          if (audioCtx && !customBuffers[key]) {
+            decodeCustomAudio(key, ab);
+          }
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    async function discoverGitHubPagesAudio() {
+      const host = window.location.hostname || '';
+      if (!host.endsWith('.github.io')) return;
+      const owner = host.replace('.github.io', '');
+      const segs = (window.location.pathname || '').split('/').filter(Boolean);
+      const repo = segs[0] || (owner + '.github.io');
+
+      const inspectDir = async (subpath = '') => {
+        const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${subpath}`;
+        const res = await fetch(apiUrl);
+        if (!res.ok) return [];
+        const items = await res.json();
+        return Array.isArray(items) ? items : [];
+      };
+
+      try {
+        const rootItems = await inspectDir('');
+        const subDirs = [];
+        const foundFiles = [];
+
+        for (const item of rootItems) {
+          if (item.type === 'file') {
+            const key = classifyAudioFilename(item.name);
+            if (key) foundFiles.push({ key, path: item.path });
+          } else if (item.type === 'dir' && subDirs.length < 4) {
+            subDirs.push(item.path);
+          }
+        }
+
+        for (const f of foundFiles) {
+          if (!rawAudioData[f.key] && !customBuffers[f.key]) {
+            const encodedPath = f.path.split('/').map(encodeURIComponent).join('/');
+            await tryFetchAudioUrl(f.key, './' + encodedPath);
+          }
+        }
+
+        const stillMissing = Object.keys(AUDIO_CANDIDATES).some(k => !rawAudioData[k] && !customBuffers[k]);
+        if (stillMissing && subDirs.length > 0) {
+          for (const dir of subDirs) {
+            const items = await inspectDir(dir);
+            for (const item of items) {
+              if (item.type === 'file') {
+                const key = classifyAudioFilename(item.name);
+                if (key && !rawAudioData[key] && !customBuffers[key]) {
+                  const encodedPath = item.path.split('/').map(encodeURIComponent).join('/');
+                  await tryFetchAudioUrl(key, './' + encodedPath);
+                }
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[再來 Audio] GitHub discovery skipped:', err);
+      }
+    }
+
+    async function preloadAudioFiles() {
+      const tasks = Object.entries(AUDIO_CANDIDATES).map(async ([key, files]) => {
         if (rawAudioData[key] || customBuffers[key]) return;
         for (const fname of files) {
           if (rawAudioData[key] || customBuffers[key]) break;
-          try {
-            const res = await fetch('./' + encodeURIComponent(fname));
-            if (res.ok) {
-              const ab = await res.arrayBuffer();
-              if (ab && ab.byteLength > 256) {
-                rawAudioData[key] = ab;
-                if (audioCtx && !customBuffers[key]) {
-                  decodeCustomAudio(key, ab);
-                }
-                break;
-              }
-            }
-          } catch (_) {}
+          const ok = await tryFetchAudioUrl(key, './' + encodeURIComponent(fname));
+          if (ok) break;
         }
       });
+      await Promise.all(tasks);
+
+      const anyMissing = Object.keys(AUDIO_CANDIDATES).some(k => !rawAudioData[k] && !customBuffers[k]);
+      if (anyMissing) {
+        await discoverGitHubPagesAudio();
+      }
     }
 
     function initAudio() {
@@ -611,6 +696,7 @@
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
         audioCtx = new AC();
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
 
         masterCompressor = audioCtx.createDynamicsCompressor();
         masterCompressor.threshold.value = -10;
@@ -776,6 +862,10 @@
 
         const playChunk = () => {
           if (mySession !== rainSessionId || !rainActive || !audioCtx || !customBuffers.rain) return;
+          if (audioCtx.state === 'suspended') {
+            rainLoopTimer = setTimeout(playChunk, 300);
+            return;
+          }
           const t = audioCtx.currentTime;
           const src = audioCtx.createBufferSource();
           src.buffer = buf;
@@ -1163,7 +1253,7 @@
         const g = audioCtx.createGain();
         g.gain.value = 0.72;
         src.connect(g);
-        g.connect(masterGain);
+        g.connect(masterCompressor);
         activeKnockNodes.push(src);
         src.onended = () => {
           activeKnockNodes = activeKnockNodes.filter(n => n !== src);
@@ -1182,7 +1272,7 @@
         g.gain.setValueAtTime(0.38, t);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
         osc.connect(g);
-        g.connect(masterGain);
+        g.connect(masterCompressor);
         activeKnockNodes.push(osc);
         osc.onended = () => {
           activeKnockNodes = activeKnockNodes.filter(n => n !== osc);
@@ -3559,11 +3649,26 @@
 
       const unlock = () => {
         initAudio();
-        window.removeEventListener('pointerdown', unlock);
-        window.removeEventListener('keydown', unlock);
+        if (audioCtx) {
+          const checkRemove = () => {
+            if (audioCtx && audioCtx.state === 'running') {
+              window.removeEventListener('click', unlock);
+              window.removeEventListener('pointerdown', unlock);
+              window.removeEventListener('keydown', unlock);
+              window.removeEventListener('touchstart', unlock);
+            }
+          };
+          if (audioCtx.state === 'running') {
+            checkRemove();
+          } else {
+            audioCtx.resume().then(checkRemove).catch(() => {});
+          }
+        }
       };
+      window.addEventListener('click', unlock);
       window.addEventListener('pointerdown', unlock);
       window.addEventListener('keydown', unlock);
+      window.addEventListener('touchstart', unlock);
     }
 
     window.onload = function () {
