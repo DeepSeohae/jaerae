@@ -6,7 +6,7 @@
   <title>再來</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/mqtt/dist/mqtt.min.js';document.head.appendChild(s);"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Yuji+Boku&display=swap" rel="stylesheet" />
@@ -248,6 +248,7 @@
           <span id="wait-dead-name">대기 중...</span>
         </div>
       </div>
+      <div id="wait-conn-status" class="text-[11px] opacity-70 text-center">서버 연결 중...</div>
       <div class="flex gap-2">
         <button id="btn-host-start" onclick="hostStartGame()" disabled class="retro-btn flex-1 py-2 text-xs">시작</button>
         <button onclick="leaveRoomToLobby()" class="retro-btn px-3 py-2 text-xs">나가기</button>
@@ -469,6 +470,7 @@
       b3CalmUntil: 0,
       b3Echoes: [],
       b3LastKickTime: 0,
+      b3LastDmgSync: 0,
       b3Ended: false
     };
 
@@ -2140,64 +2142,183 @@
     }
 
     // =========================================================================
-    // 5. ONLINE REALTIME SYNC (PEERJS CROSS-DEVICE + BROADCASTCHANNEL FALLBACK)
+    // 5. ONLINE REALTIME SYNC (DUAL-BROKER MQTT OVER WSS + BROADCASTCHANNEL)
     // =========================================================================
-    let peer = null;
-    let peerConn = null;
+    const MQTT_BROKERS = [
+      'wss://broker.emqx.io:8084/mqtt',
+      'wss://broker.hivemq.com:8884/mqtt'
+    ];
+    const myClientId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+    let msgSeq = 0;
+    let mqttClients = [];
+    let connectedBrokers = new Set();
+    let activeRoomTopic = '';
     let bcChannel = null;
+    let waitHeartbeatTimer = null;
+    const seenMsgIds = new Set();
+
+    function stopWaitingHeartbeat() {
+      if (waitHeartbeatTimer) {
+        clearInterval(waitHeartbeatTimer);
+        waitHeartbeatTimer = null;
+      }
+    }
 
     function cleanupNetwork() {
-      try { if (peerConn) peerConn.close(); } catch (_) {}
-      try { if (peer) peer.destroy(); } catch (_) {}
+      stopWaitingHeartbeat();
+      mqttClients.forEach(c => {
+        try { c.end(true); } catch (_) {}
+      });
+      mqttClients = [];
+      connectedBrokers.clear();
+      activeRoomTopic = '';
       try { if (bcChannel) bcChannel.close(); } catch (_) {}
-      peerConn = null;
-      peer = null;
       bcChannel = null;
+      seenMsgIds.clear();
+    }
+
+    function updateWaitingConnStatus() {
+      const el = document.getElementById('wait-conn-status');
+      if (!el) return;
+      if (state.livingName && state.deadName) {
+        el.textContent = state.isHost ? '상대 입장 완료 — 시작을 눌러주세요.' : '방장과 연결됨 — 시작을 기다리는 중...';
+      } else if (connectedBrokers.size > 0) {
+        el.textContent = state.isHost ? '서버 연결됨 · 초대코드를 상대에게 알려주세요.' : '서버 연결됨 · 방장을 찾는 중...';
+      } else {
+        el.textContent = '서버 연결 중...';
+      }
+    }
+
+    function sendWaitingPresence() {
+      if (state.phase !== 'waiting') return;
+      if (state.isHost) {
+        sendSyncMsg({ type: 'ROOM_STATE', livingName: state.livingName, deadName: state.deadName });
+      } else {
+        sendSyncMsg({ type: 'JOIN_HELLO', deadName: state.deadName });
+      }
+    }
+
+    function connectRoomNetwork(code) {
+      cleanupNetwork();
+      activeRoomTopic = `zairai_v2/room/${code}`;
+
+      try {
+        bcChannel = new BroadcastChannel('zairai_' + code);
+        bcChannel.onmessage = (e) => {
+          if (e.data) onRawSyncPacket(e.data);
+        };
+      } catch (_) {}
+
+      const startMqtt = () => {
+        if (!window.mqtt || state.roomCode !== code) return;
+        MQTT_BROKERS.forEach((url, idx) => {
+          try {
+            const client = window.mqtt.connect(url, {
+              clientId: `zr_${myClientId}_${idx}`,
+              clean: true,
+              keepalive: 25,
+              connectTimeout: 8000,
+              reconnectPeriod: 2500
+            });
+            client.on('connect', () => {
+              client.subscribe(activeRoomTopic, { qos: 0 }, (err) => {
+                if (!err) {
+                  connectedBrokers.add(url);
+                  updateWaitingConnStatus();
+                  if (state.phase === 'waiting') sendWaitingPresence();
+                }
+              });
+            });
+            client.on('message', (_topic, buf) => {
+              try {
+                const pkt = JSON.parse(buf.toString());
+                onRawSyncPacket(pkt);
+              } catch (_) {}
+            });
+            client.on('close', () => {
+              connectedBrokers.delete(url);
+              updateWaitingConnStatus();
+            });
+            client.on('error', () => {
+              connectedBrokers.delete(url);
+            });
+            mqttClients.push(client);
+          } catch (_) {}
+        });
+      };
+
+      if (window.mqtt) {
+        startMqtt();
+      } else {
+        let tries = 0;
+        const waitLib = setInterval(() => {
+          tries++;
+          if (window.mqtt) {
+            clearInterval(waitLib);
+            startMqtt();
+          } else if (tries > 25) {
+            clearInterval(waitLib);
+            const el = document.getElementById('wait-conn-status');
+            if (el) el.textContent = '네트워크 모듈 로드 실패. 새로고침해 주세요.';
+          }
+        }, 200);
+      }
+
+      stopWaitingHeartbeat();
+      waitHeartbeatTimer = setInterval(() => {
+        if (state.phase === 'waiting') {
+          sendWaitingPresence();
+        } else {
+          stopWaitingHeartbeat();
+        }
+      }, 1500);
+      updateWaitingConnStatus();
     }
 
     function sendSyncMsg(payload) {
       if (!state.roomCode) return;
-      const packet = { ...payload, _room: state.roomCode, _from: state.myRole };
-      try { if (peerConn && peerConn.open) peerConn.send(packet); } catch (_) {}
+      const packet = {
+        ...payload,
+        _room: state.roomCode,
+        _from: state.myRole,
+        _cid: myClientId,
+        _mid: `${myClientId}_${++msgSeq}`
+      };
+      const raw = JSON.stringify(packet);
+      mqttClients.forEach(c => {
+        try {
+          if (c && c.connected && activeRoomTopic) {
+            c.publish(activeRoomTopic, raw, { qos: 0 });
+          }
+        } catch (_) {}
+      });
       try { if (bcChannel) bcChannel.postMessage(packet); } catch (_) {}
     }
 
-    function setupBroadcast(code) {
-      try {
-        bcChannel = new BroadcastChannel('zairai_' + code);
-        bcChannel.onmessage = (e) => {
-          if (e.data && e.data._from !== state.myRole) handleSyncPacket(e.data);
-        };
-      } catch (_) {}
-    }
-
-    function bindPeerConnection(conn) {
-      peerConn = conn;
-      conn.on('open', () => {
-        if (state.isHost) {
-          sendSyncMsg({ type: 'ROOM_STATE', livingName: state.livingName, deadName: state.deadName });
-        } else {
-          sendSyncMsg({ type: 'JOIN_HELLO', deadName: state.deadName });
+    function onRawSyncPacket(pkt) {
+      if (!pkt || pkt._room !== state.roomCode) return;
+      if (pkt._cid === myClientId || pkt._from === state.myRole) return;
+      if (pkt._mid) {
+        if (seenMsgIds.has(pkt._mid)) return;
+        seenMsgIds.add(pkt._mid);
+        if (seenMsgIds.size > 400) {
+          const first = seenMsgIds.values().next().value;
+          seenMsgIds.delete(first);
         }
-      });
-      conn.on('data', (data) => {
-        if (data && data._from !== state.myRole) handleSyncPacket(data);
-      });
-      conn.on('close', () => {
-        if (state.phase === 'waiting') {
-          state.deadName = '';
-          updateWaitingRoomUI();
-        }
-      });
+      }
+      handleSyncPacket(pkt);
     }
 
     function handleSyncPacket(pkt) {
       switch (pkt.type) {
         case 'JOIN_HELLO':
           if (state.isHost) {
+            const changed = (state.deadName !== (pkt.deadName || '죽은 사람'));
             state.deadName = pkt.deadName || '죽은 사람';
             updateWaitingRoomUI();
-            sendSyncMsg({ type: 'ROOM_STATE', livingName: state.livingName, deadName: state.deadName });
+            if (changed || state.phase === 'waiting') {
+              sendSyncMsg({ type: 'ROOM_STATE', livingName: state.livingName, deadName: state.deadName });
+            }
           }
           break;
         case 'ROOM_STATE':
@@ -2207,7 +2328,16 @@
             updateWaitingRoomUI();
           }
           break;
+        case 'GUEST_LEFT':
+          if (state.isHost && state.phase === 'waiting') {
+            state.deadName = '';
+            updateWaitingRoomUI();
+            showToast('상대가 대기실에서 나갔습니다.');
+          }
+          break;
         case 'START_MEMORIES':
+          if (state.phase !== 'waiting') break;
+          stopWaitingHeartbeat();
           state.branch = pkt.branch;
           state.prompts = pkt.prompts;
           state.livingName = pkt.livingName;
@@ -2280,7 +2410,6 @@
       const name = document.getElementById('input-player-name').value.trim();
       if (!name) { showToast('이름을 입력하세요.'); return; }
 
-      cleanupNetwork();
       const code = generateRoomCode();
       state.phase = 'waiting';
       state.roomCode = code;
@@ -2291,16 +2420,7 @@
       state.deadName = '';
       state.briefingSeen = { living: false, dead: false };
 
-      setupBroadcast(code);
-      try {
-        if (window.Peer) {
-          peer = new Peer('zairai-room-' + code);
-          peer.on('connection', (conn) => bindPeerConnection(conn));
-          peer.on('error', () => {
-            showToast('네트워크 연결 오류. 다시 시도해 주세요.');
-          });
-        }
-      } catch (_) {}
+      connectRoomNetwork(code);
 
       document.getElementById('screen-lobby').classList.add('hidden');
       document.getElementById('screen-waiting').classList.remove('hidden');
@@ -2315,7 +2435,6 @@
       if (!name) { showToast('이름을 입력하세요.'); return; }
       if (code.length < 4) { showToast('방 코드를 입력하세요.'); return; }
 
-      cleanupNetwork();
       state.phase = 'waiting';
       state.roomCode = code;
       state.isHost = false;
@@ -2325,24 +2444,8 @@
       state.livingName = '';
       state.briefingSeen = { living: false, dead: false };
 
-      setupBroadcast(code);
-      sendSyncMsg({ type: 'JOIN_HELLO', deadName: name });
-      try {
-        if (window.Peer) {
-          peer = new Peer();
-          peer.on('open', () => {
-            const conn = peer.connect('zairai-room-' + code, { reliable: true });
-            bindPeerConnection(conn);
-          });
-          peer.on('error', (err) => {
-            if (err && err.type === 'peer-unavailable') {
-              showToast('방을 찾을 수 없습니다. 코드를 확인하세요.');
-            } else {
-              showToast('연결 오류. 다시 시도해 주세요.');
-            }
-          });
-        }
-      } catch (_) {}
+      connectRoomNetwork(code);
+      sendWaitingPresence();
 
       document.getElementById('screen-lobby').classList.add('hidden');
       document.getElementById('screen-waiting').classList.remove('hidden');
@@ -2361,6 +2464,7 @@
       } else {
         startBtn.classList.add('hidden');
       }
+      updateWaitingConnStatus();
     }
 
     function copyRoomCode() {
@@ -2394,8 +2498,13 @@
     }
 
     function leaveRoomToLobby() {
-      cleanupNetwork();
-      resetToLobby();
+      if (!state.isHost && state.phase === 'waiting') {
+        sendSyncMsg({ type: 'GUEST_LEFT' });
+      }
+      setTimeout(() => {
+        cleanupNetwork();
+        resetToLobby();
+      }, 60);
     }
 
     function pickFivePrompts() {
@@ -2411,6 +2520,7 @@
 
     function hostStartGame() {
       if (!state.isHost || !state.livingName || !state.deadName) return;
+      stopWaitingHeartbeat();
       const roll = Math.random();
       state.branch = roll < 0.34 ? 1 : (roll < 0.67 ? 2 : 3);
       state.prompts = pickFivePrompts();
@@ -2710,6 +2820,7 @@
       state.b3CalmUntil = performance.now() + 2600;
       state.b3Echoes = [];
       state.b3LastKickTime = performance.now();
+      state.b3LastDmgSync = 0;
       state.b3Ended = false;
       state.logs = [];
       stopIntermittentKnocking(true);
@@ -2821,6 +2932,7 @@
     function handleLivingBrace() {
       if (state.phase !== 'branch3' || state.viewRole !== 'living' || state.b3Ended) return;
       state.b3Damage = Math.max(0, state.b3Damage - 4.4);
+      state.b3LastDmgSync = performance.now();
       sendSyncMsg({ type: 'B3_DAMAGE', damage: state.b3Damage });
       updateBranch3UI();
     }
@@ -2861,7 +2973,10 @@
       if (state.myRole === 'living') {
         const pressure = (now > state.b3CalmUntil) ? 14.5 : 8.5;
         state.b3Damage = Math.min(100, state.b3Damage + pressure * dt);
-        sendSyncMsg({ type: 'B3_DAMAGE', damage: state.b3Damage });
+        if (now - state.b3LastDmgSync >= 200) {
+          state.b3LastDmgSync = now;
+          sendSyncMsg({ type: 'B3_DAMAGE', damage: state.b3Damage });
+        }
       }
 
       if (now > state.b3CalmUntil && now - state.b3LastKickTime > 2100) {
