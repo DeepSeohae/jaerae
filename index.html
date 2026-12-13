@@ -257,16 +257,16 @@
   </section>
 
   <!-- ==================== 3. MEMORY SETUP SCREEN ==================== -->
-  <section id="screen-memories" class="hidden ui-layer flex items-center justify-center px-4">
-    <div class="retro-box w-full max-w-md p-5 space-y-3 pointer-events-auto">
-      <div class="text-sm border-b border-[var(--fg)]/40 pb-2">나는...</div>
-      <div id="memories-form-wrap" class="space-y-3">
-        <div id="memory-prompts-container" class="space-y-2.5"></div>
-        <div class="pt-2 flex gap-2">
+  <section id="screen-memories" class="hidden ui-layer flex items-center justify-center px-4 py-6">
+    <div class="retro-box w-full max-w-md max-h-[86vh] p-5 flex flex-col gap-3 pointer-events-auto">
+      <div id="memories-screen-title" class="text-sm border-b border-[var(--fg)]/40 pb-2 shrink-0">기억 적기</div>
+      <div id="memories-form-wrap" class="flex-1 min-h-0 flex flex-col gap-3">
+        <div id="memory-prompts-container" class="flex-1 min-h-0 overflow-y-auto thin-scroll pr-1.5 space-y-3"></div>
+        <div class="pt-1 flex gap-2 shrink-0">
           <button id="btn-submit-memories" onclick="submitMemories()" class="retro-btn flex-1 py-2 text-xs">완료</button>
         </div>
       </div>
-      <div id="memories-wait-notice" class="hidden py-6 text-center text-xs opacity-80">상대가 자신을 적는 중...</div>
+      <div id="memories-wait-notice" class="hidden py-8 text-center text-xs opacity-80">상대가 기억을 적는 중...</div>
     </div>
   </section>
 
@@ -293,9 +293,9 @@
       <div id="opp-bubble-text" class="bubble-opp text-xs sm:text-sm text-center"></div>
     </div>
 
-    <div id="hud-memories-box" class="hidden fixed bottom-28 right-3 w-48 sm:w-56 max-h-56 overflow-y-auto thin-scroll retro-box p-2 text-[10px] leading-4 opacity-90 pointer-events-auto">
+    <div id="hud-memories-box" class="hidden fixed bottom-28 right-3 w-52 sm:w-60 max-h-60 overflow-y-auto thin-scroll retro-box p-2 text-[10px] leading-4 opacity-90 pointer-events-auto">
       <div id="hud-memories-title" class="border-b border-[var(--fg)]/30 pb-1 mb-1 opacity-70">내가 적은 것</div>
-      <ul id="hud-memories-list" class="space-y-1"></ul>
+      <ul id="hud-memories-list" class="space-y-1.5"></ul>
     </div>
 
     <div class="fixed bottom-3 left-1/2 -translate-x-1/2 w-[94vw] max-w-xl flex flex-col items-center gap-2 pointer-events-auto">
@@ -400,8 +400,8 @@
       </div>
 
       <div class="border-b border-[#d2cdc0]/20 pb-3 mb-4">
-        <div class="text-[10px] opacity-60 mb-1.5">나는...</div>
-        <div id="rep-memories" class="text-xs space-y-2 opacity-90 max-h-32 sm:max-h-40 overflow-y-auto thin-scroll pr-1"></div>
+        <div id="rep-memories-heading" class="text-[10px] opacity-60 mb-1.5">기억 기록</div>
+        <div id="rep-memories" class="text-xs space-y-2 opacity-90 max-h-36 sm:max-h-44 overflow-y-auto thin-scroll pr-1"></div>
       </div>
 
       <div class="flex-1 min-h-0 flex flex-col">
@@ -429,19 +429,34 @@
     ];
     let paletteIndex = 0;
 
-    const MEMORY_PROMPTS_CORE = [
+    const SELF_PROMPTS_CORE = [
       '내가 가장 좋아하는 음식은',
       '내가 자주 가는 장소는',
       '내가 가장 무서워하는 것은',
       '내가 자주 하는 말버릇은',
       '내가 가장 아끼는 물건은'
     ];
-    const MEMORY_PROMPTS_EXTRA = [
+    const SELF_PROMPTS_EXTRA = [
       '내가 비 오는 날 자주 하는 것은',
       '내가 잠들기 전에 하는 버릇은',
       '내가 제일 싫어하는 것은',
       '내가 좋아하는 색이나 향기는',
       '내가 기쁠 때 자주 찾는 것은'
+    ];
+
+    const DEAD_PROMPTS_CORE_TEMPLATES = [
+      '{name}{ga} 가장 좋아하던 음식은',
+      '{name}{ga} 자주 가던 장소는',
+      '{name}{ga} 가장 무서워하던 것은',
+      '{name}{ga} 자주 하던 말버릇은',
+      '{name}{ga} 가장 아끼던 물건은'
+    ];
+    const DEAD_PROMPTS_EXTRA_TEMPLATES = [
+      '{name}{ga} 비 오는 날 자주 하던 것은',
+      '{name}{ga} 잠들기 전에 하던 버릇은',
+      '{name}{ga} 제일 싫어하던 것은',
+      '{name}{ga} 좋아하던 색이나 향기는',
+      '{name}{ga} 기쁠 때 자주 찾던 것은'
     ];
 
     const ENDINGS = {
@@ -454,6 +469,7 @@
 
     const FAKE_CHAR_LIMITS = [15, 12, 9, 6, 3];
     const B2_MAX_FORCE_ATTEMPTS = 5;
+    const TOTAL_MEMORY_COUNT = 10;
 
     const state = {
       phase: 'lobby',
@@ -464,6 +480,8 @@
       viewRole: 'living',
       livingName: '',
       deadName: '',
+      reportLivingName: '',
+      reportDeadName: '',
       playerStatus: { living: 'ready', dead: 'ready' },
       branch: 1,
       turn: 'living',
@@ -471,9 +489,8 @@
       prompts: [],
       memories: [],
       livingMemories: [],
-      deadMemories: [],
       censoredLivingMemories: [],
-      memoriesReady: { living: false, dead: false },
+      memoriesReady: { living: false },
       logs: [],
       briefingSeen: { living: false, dead: false },
       endingId: null,
@@ -505,6 +522,7 @@
     let joinProbeTimeout = null;
     let joinBrokerTimeout = null;
     let memoryResendTimer = null;
+    let lastPeerSeenAt = 0;
 
     function clearEndingTimeouts() {
       endingTimeouts.forEach(id => clearTimeout(id));
@@ -523,6 +541,30 @@
       el.style.opacity = '1';
       clearTimeout(el._t);
       el._t = setTimeout(() => { el.style.opacity = '0'; }, 2400);
+    }
+
+    function hasKoreanBatchim(word) {
+      const s = (word || '').trim();
+      if (!s) return false;
+      const code = s.charCodeAt(s.length - 1);
+      if (code >= 0xAC00 && code <= 0xD7A3) {
+        return ((code - 0xAC00) % 28) !== 0;
+      }
+      return false;
+    }
+
+    function withJosa(name, withBatchim, withoutBatchim) {
+      return `${name}${hasKoreanBatchim(name) ? withBatchim : withoutBatchim}`;
+    }
+
+    function formatDeadPrompt(template, deadName) {
+      const name = (deadName || '그 사람').trim() || '그 사람';
+      const ga = hasKoreanBatchim(name) ? '이' : '가';
+      const eun = hasKoreanBatchim(name) ? '은' : '는';
+      return template
+        .replace(/\{name\}/g, name)
+        .replace(/\{ga\}/g, ga)
+        .replace(/\{eun\}/g, eun);
     }
 
     // =========================================================================
@@ -1089,14 +1131,12 @@
       if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
       const now = audioCtx.currentTime;
 
-      // 철컥-철컥-철컥 문고리 잠금장치 흔들림 합성음
       [0, 0.34, 0.68].forEach((offset, idx) => {
         const subOffsets = [0, 0.11];
         subOffsets.forEach((sub, sIdx) => {
           const t = now + offset + sub;
           const amp = (idx === 1 ? 1.0 : 0.85) * (sIdx === 0 ? 1.0 : 0.72);
 
-          // 1) 금속 걸쇠 딸깍음
           const dur = 0.055;
           const buf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * dur), audioCtx.sampleRate);
           const d = buf.getChannelData(0);
@@ -1117,7 +1157,6 @@
           ng.connect(masterCompressor);
           nSrc.start(t);
 
-          // 2) 짧은 금속 공명음
           const osc = audioCtx.createOscillator();
           const og = audioCtx.createGain();
           osc.type = 'triangle';
@@ -1131,7 +1170,6 @@
           osc.start(t);
           osc.stop(t + 0.058);
 
-          // 3) 문틀 내부 묵직한 걸림 틱
           const thud = audioCtx.createOscillator();
           const tg = audioCtx.createGain();
           thud.type = 'sine';
@@ -1314,26 +1352,109 @@
       if (!audioCtx) return;
       if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
       const now = audioCtx.currentTime;
-      const dur = 1.1;
-      const buf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * dur), audioCtx.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) {
-        const t = i / audioCtx.sampleRate;
-        const env = Math.sin(Math.min(1, t / dur) * Math.PI);
-        d[i] = (Math.random() * 2 - 1) * env * 0.65;
+
+      // 빗소리를 살짝 낮춰 껴안는 옷깃 스침과 품에 안기는 소리가 또렷하게 들리게 함
+      if (rainMasterGain && rainActive) {
+        const curG = rainMasterGain.gain.value;
+        rainMasterGain.gain.cancelScheduledValues(now);
+        rainMasterGain.gain.setValueAtTime(curG, now);
+        rainMasterGain.gain.linearRampToValueAtTime(curG * 0.42, now + 0.25);
+        rainMasterGain.gain.setValueAtTime(curG * 0.42, now + 1.85);
+        rainMasterGain.gain.linearRampToValueAtTime(curG * 0.65, now + 3.0);
       }
-      const src = audioCtx.createBufferSource();
-      src.buffer = buf;
-      const f = audioCtx.createBiquadFilter();
-      f.type = 'bandpass';
-      f.frequency.value = 520;
-      f.Q.value = 1.4;
-      const g = audioCtx.createGain();
-      g.gain.value = 0.42;
-      src.connect(f);
-      f.connect(g);
-      g.connect(masterGain);
-      src.start(now);
+
+      // 1) 품에 부딪히며 안기는 부드럽고 묵직한 접촉음 (두 번: 닿을 때 + 꼭 끌어안을 때)
+      [
+        { offset: 0.05, fStart: 108, fEnd: 46, peak: 0.78, dur: 0.24 },
+        { offset: 0.56, fStart: 88,  fEnd: 42, peak: 0.52, dur: 0.28 }
+      ].forEach(hit => {
+        const t = now + hit.offset;
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(hit.fStart, t);
+        osc.frequency.exponentialRampToValueAtTime(hit.fEnd, t + hit.dur);
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(hit.peak, t + 0.025);
+        g.gain.exponentialRampToValueAtTime(0.001, t + hit.dur + 0.04);
+        osc.connect(g);
+        g.connect(masterGain);
+        osc.start(t);
+        osc.stop(t + hit.dur + 0.06);
+      });
+
+      // 2) 팔을 두르고 옷감이 겹치며 스치는 2단 부스럭거림
+      [
+        { offset: 0.0,  dur: 0.85, freq1: 720,  freq2: 1850, gain: 0.92 },
+        { offset: 0.48, dur: 1.15, freq1: 580,  freq2: 1450, gain: 0.82 }
+      ].forEach(layer => {
+        const t = now + layer.offset;
+        const len = Math.floor(audioCtx.sampleRate * layer.dur);
+        const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+        const d = buf.getChannelData(0);
+        let prev = 0;
+        for (let i = 0; i < len; i++) {
+          const lt = i / audioCtx.sampleRate;
+          const norm = lt / layer.dur;
+          const env = Math.pow(Math.sin(Math.min(1, norm) * Math.PI), 0.75);
+          const flutter = 0.65 + 0.35 * Math.sin(lt * 26 + layer.offset * 9);
+          const w = Math.random() * 2 - 1;
+          prev = prev * 0.55 + w * 0.45;
+          d[i] = prev * env * flutter;
+        }
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+
+        const bp1 = audioCtx.createBiquadFilter();
+        bp1.type = 'bandpass';
+        bp1.frequency.setValueAtTime(layer.freq1, t);
+        bp1.frequency.linearRampToValueAtTime(layer.freq1 * 0.72, t + layer.dur);
+        bp1.Q.value = 1.05;
+
+        const bp2 = audioCtx.createBiquadFilter();
+        bp2.type = 'bandpass';
+        bp2.frequency.value = layer.freq2;
+        bp2.Q.value = 1.6;
+
+        const g1 = audioCtx.createGain();
+        g1.gain.value = layer.gain;
+        const g2 = audioCtx.createGain();
+        g2.gain.value = layer.gain * 0.42;
+
+        src.connect(bp1);
+        bp1.connect(g1);
+        g1.connect(masterGain);
+
+        src.connect(bp2);
+        bp2.connect(g2);
+        g2.connect(masterGain);
+
+        src.start(t);
+      });
+
+      // 3) 꼭 안고 안도하며 내쉬는 아주 옅은 숨결
+      const sighDur = 1.25;
+      const sLen = Math.floor(audioCtx.sampleRate * sighDur);
+      const sBuf = audioCtx.createBuffer(1, sLen, audioCtx.sampleRate);
+      const sd = sBuf.getChannelData(0);
+      for (let i = 0; i < sLen; i++) {
+        const norm = i / sLen;
+        const env = Math.sin(norm * Math.PI) * Math.exp(-norm * 1.1);
+        sd[i] = (Math.random() * 2 - 1) * env;
+      }
+      const sSrc = audioCtx.createBufferSource();
+      sSrc.buffer = sBuf;
+      const sf = audioCtx.createBiquadFilter();
+      sf.type = 'bandpass';
+      sf.frequency.setValueAtTime(460, now + 0.72);
+      sf.frequency.linearRampToValueAtTime(310, now + 0.72 + sighDur);
+      sf.Q.value = 2.4;
+      const sg = audioCtx.createGain();
+      sg.gain.value = 0.42;
+      sSrc.connect(sf);
+      sf.connect(sg);
+      sg.connect(masterGain);
+      sSrc.start(now + 0.72);
     }
 
     function playKnockSound() {
@@ -2289,25 +2410,37 @@
 
     function clearMemoryResendTimer() {
       if (memoryResendTimer) {
-        clearTimeout(memoryResendTimer);
+        clearInterval(memoryResendTimer);
         memoryResendTimer = null;
       }
     }
 
-    function cleanupNetwork() {
+    function cleanupNetwork(graceMs = 0) {
       stopWaitingHeartbeat();
       clearJoinProbeTimers();
       clearMemoryResendTimer();
       state.joiningRoom = false;
-      mqttClients.forEach(c => {
-        try { c.end(true); } catch (_) {}
-      });
+
+      const oldClients = mqttClients;
+      const oldBc = bcChannel;
       mqttClients = [];
+      bcChannel = null;
       connectedBrokers.clear();
       activeRoomTopic = '';
-      try { if (bcChannel) bcChannel.close(); } catch (_) {}
-      bcChannel = null;
       seenMsgIds.clear();
+
+      const closeAll = () => {
+        oldClients.forEach(c => {
+          try { c.end(true); } catch (_) {}
+        });
+        try { if (oldBc) oldBc.close(); } catch (_) {}
+      };
+
+      if (graceMs > 0) {
+        setTimeout(closeAll, graceMs);
+      } else {
+        closeAll();
+      }
     }
 
     function updateWaitingConnStatus() {
@@ -2317,7 +2450,9 @@
       const otherName = state.isHost ? state.deadName : state.livingName;
       const otherStatus = state.playerStatus[otherRole];
 
-      if (otherName && otherStatus === 'ending') {
+      if (!state.isHost && state.playerStatus.living === 'left') {
+        el.textContent = '방장이 방에서 나갔습니다. 나가기를 눌러 주세요.';
+      } else if (otherName && otherStatus === 'ending') {
         el.textContent = state.isHost
           ? '상대가 아직 엔딩 화면에 있습니다...'
           : '방장이 아직 엔딩 화면에 있습니다...';
@@ -2349,8 +2484,42 @@
       }
     }
 
+    function startWaitingHeartbeatLoop() {
+      stopWaitingHeartbeat();
+      waitHeartbeatTimer = setInterval(() => {
+        if (state.phase !== 'waiting') {
+          stopWaitingHeartbeat();
+          return;
+        }
+        sendWaitingPresence();
+
+        // 상대가 별도 퇴장 신호 없이 탭을 닫았을 경우를 대비한 무응답 감지
+        const otherRole = state.isHost ? 'dead' : 'living';
+        const otherName = state.isHost ? state.deadName : state.livingName;
+        if (
+          connectedBrokers.size > 0 &&
+          otherName &&
+          state.playerStatus[otherRole] !== 'left' &&
+          lastPeerSeenAt > 0 &&
+          Date.now() - lastPeerSeenAt > 7000
+        ) {
+          if (otherRole === 'dead') {
+            state.deadName = '';
+            state.playerStatus.dead = 'left';
+            updateWaitingRoomUI();
+            showToast('상대가 방에서 나갔습니다.');
+          } else {
+            state.livingName = '';
+            state.playerStatus.living = 'left';
+            updateWaitingRoomUI();
+            showToast('방장이 방에서 나갔습니다.');
+          }
+        }
+      }, 1500);
+    }
+
     function connectRoomNetwork(code) {
-      cleanupNetwork();
+      cleanupNetwork(0);
       activeRoomTopic = `zairai_v2/room/${code}`;
 
       try {
@@ -2428,19 +2597,12 @@
         }, 200);
       }
 
-      stopWaitingHeartbeat();
-      waitHeartbeatTimer = setInterval(() => {
-        if (state.phase === 'waiting') {
-          sendWaitingPresence();
-        } else {
-          stopWaitingHeartbeat();
-        }
-      }, 1500);
+      startWaitingHeartbeatLoop();
       updateWaitingConnStatus();
     }
 
     function failRoomJoin(reason) {
-      cleanupNetwork();
+      cleanupNetwork(0);
       state.roomCode = null;
       state.deadName = '';
       showToast(reason);
@@ -2477,6 +2639,9 @@
           seenMsgIds.delete(first);
         }
       }
+      if (pkt.type !== 'PLAYER_LEFT_ROOM' && pkt.type !== 'GUEST_LEFT') {
+        lastPeerSeenAt = Date.now();
+      }
       handleSyncPacket(pkt);
     }
 
@@ -2503,16 +2668,13 @@
             state.phase = 'waiting';
             state.livingName = pkt.livingName || '산 사람';
             state.playerStatus = { living: 'ready', dead: 'ready' };
+            lastPeerSeenAt = Date.now();
             sendSyncMsg({ type: 'JOIN_HELLO', deadName: state.deadName, deadStatus: 'ready' });
             document.getElementById('screen-lobby').classList.add('hidden');
             document.getElementById('screen-waiting').classList.remove('hidden');
             updateLobbyVisuals();
             updateWaitingRoomUI();
-            stopWaitingHeartbeat();
-            waitHeartbeatTimer = setInterval(() => {
-              if (state.phase === 'waiting') sendWaitingPresence();
-              else stopWaitingHeartbeat();
-            }, 1500);
+            startWaitingHeartbeatLoop();
           }
           break;
         case 'ROOM_IN_GAME':
@@ -2599,14 +2761,13 @@
           if (state.phase !== 'waiting') break;
           stopWaitingHeartbeat();
           state.branch = pkt.branch;
-          state.prompts = pkt.prompts;
+          state.prompts = pkt.prompts || [];
           state.livingName = pkt.livingName;
           state.deadName = pkt.deadName;
           state.memories = [];
           state.livingMemories = [];
-          state.deadMemories = [];
           state.censoredLivingMemories = [];
-          state.memoriesReady = { living: false, dead: false };
+          state.memoriesReady = { living: false };
           state.briefingSeen = { living: false, dead: false };
           state.b2ForceCount = 0;
           state.b2ForceUsedThisTurn = false;
@@ -2618,10 +2779,11 @@
         case 'MEMORIES_READY':
           if (state.phase !== 'memories') break;
           if (pkt.role === 'living') {
+            if (pkt.prompts && pkt.prompts.length) state.prompts = pkt.prompts;
             state.livingMemories = pkt.memories || [];
             state.memories = pkt.memories || [];
             state.memoriesReady.living = true;
-            clearMemoryResendTimer();
+            sendSyncMsg({ type: 'MEMORIES_ACK' });
             document.getElementById('screen-memories').classList.add('hidden');
             if (state.branch === 3) {
               startBranch3Play();
@@ -2629,6 +2791,9 @@
               startMainPlay();
             }
           }
+          break;
+        case 'MEMORIES_ACK':
+          clearMemoryResendTimer();
           break;
         case 'CHAT_MSG':
           receiveChatMessage(pkt.senderRole, pkt.senderName, pkt.text, true);
@@ -2733,6 +2898,7 @@
       state.deadName = '';
       state.playerStatus = { living: 'ready', dead: 'left' };
       state.briefingSeen = { living: false, dead: false };
+      lastPeerSeenAt = 0;
 
       connectRoomNetwork(code);
 
@@ -2762,6 +2928,7 @@
       state.livingName = '';
       state.playerStatus = { living: 'left', dead: 'ready' };
       state.briefingSeen = { living: false, dead: false };
+      lastPeerSeenAt = 0;
 
       connectRoomNetwork(code);
       state.joiningRoom = true;
@@ -2838,24 +3005,26 @@
     }
 
     function leaveRoomToLobby() {
-      if (state.roomCode) {
-        sendSyncMsg({ type: 'PLAYER_LEFT_ROOM', role: state.myRole });
-      }
-      setTimeout(() => {
-        cleanupNetwork();
-        resetToLobby(true);
-      }, 60);
+      resetToLobby(false);
     }
 
-    function pickFivePrompts() {
-      const pool = [...MEMORY_PROMPTS_CORE];
-      const extras = [...MEMORY_PROMPTS_EXTRA].sort(() => Math.random() - 0.5);
-      const replaceCount = Math.floor(Math.random() * 3);
-      for (let i = 0; i < replaceCount; i++) {
-        const idx = Math.floor(Math.random() * pool.length);
-        pool[idx] = extras[i];
+    function pickTenPrompts(deadName) {
+      const selfPool = [...SELF_PROMPTS_CORE];
+      const selfExtras = [...SELF_PROMPTS_EXTRA].sort(() => Math.random() - 0.5);
+      const selfReplace = Math.floor(Math.random() * 3);
+      for (let i = 0; i < selfReplace; i++) {
+        selfPool[secureRandomInt(selfPool.length)] = selfExtras[i];
       }
-      return pool;
+
+      const deadPool = [...DEAD_PROMPTS_CORE_TEMPLATES];
+      const deadExtras = [...DEAD_PROMPTS_EXTRA_TEMPLATES].sort(() => Math.random() - 0.5);
+      const deadReplace = Math.floor(Math.random() * 3);
+      for (let i = 0; i < deadReplace; i++) {
+        deadPool[secureRandomInt(deadPool.length)] = deadExtras[i];
+      }
+
+      const formattedDead = deadPool.map(tpl => formatDeadPrompt(tpl, deadName));
+      return [...selfPool, ...formattedDead];
     }
 
     function hostStartGame() {
@@ -2866,12 +3035,11 @@
       }
       stopWaitingHeartbeat();
       state.branch = pickNextBranch();
-      state.prompts = pickFivePrompts();
+      state.prompts = pickTenPrompts(state.deadName);
       state.memories = [];
       state.livingMemories = [];
-      state.deadMemories = [];
       state.censoredLivingMemories = [];
-      state.memoriesReady = { living: false, dead: false };
+      state.memoriesReady = { living: false };
       state.briefingSeen = { living: false, dead: false };
       state.b2ForceCount = 0;
       state.b2ForceUsedThisTurn = false;
@@ -2893,13 +3061,14 @@
       document.getElementById('screen-waiting').classList.add('hidden');
       updateLobbyVisuals();
 
-      // 모든 분기에서 산 사람만 '나는...' 작성지를 쓰고, 죽은 사람은 상대 작성지를 받는다
+      // 전체 분기에서 죽은 사람은 작성지 작성 없음 — 산 사람만 작성해서 죽은 사람에게 넘겨줌
       if (state.myRole === 'dead') {
         state.phase = 'memories';
+        document.getElementById('memories-screen-title').textContent = '기억 대기';
         document.getElementById('screen-memories').classList.remove('hidden');
         document.getElementById('memories-form-wrap').classList.add('hidden');
         const waitEl = document.getElementById('memories-wait-notice');
-        waitEl.textContent = '상대가 자신을 적는 중...';
+        waitEl.textContent = `${state.livingName || '상대'} 쪽에서 기억을 적는 중...`;
         waitEl.classList.remove('hidden');
       } else {
         openMemorySetupScreen();
@@ -2915,37 +3084,69 @@
       document.getElementById('memories-wait-notice').classList.add('hidden');
       updateLobbyVisuals();
 
+      const dName = state.deadName || '그 사람';
+      document.getElementById('memories-screen-title').textContent = `나와 ${dName}에 대해 (10)`;
+
       const cont = document.getElementById('memory-prompts-container');
       cont.innerHTML = '';
-      state.prompts.forEach((p, idx) => {
+
+      const addSectionHeader = (text, extraClass = '') => {
+        const h = document.createElement('div');
+        h.className = `text-[11px] border-b border-[var(--fg)]/30 pb-1 pt-1 opacity-85 ${extraClass}`;
+        h.textContent = text;
+        cont.appendChild(h);
+      };
+
+      addSectionHeader('나는... (5)');
+      for (let idx = 0; idx < 5; idx++) {
         const div = document.createElement('div');
         div.innerHTML = `
-          <label class="block text-[11px] opacity-80 mb-1">${idx + 1}. ${p}</label>
+          <label class="block text-[11px] opacity-80 mb-1">${idx + 1}. ${state.prompts[idx]}</label>
           <input id="mem-input-${idx}" type="text" maxlength="22" autocomplete="off" class="retro-input w-full px-2.5 py-1.5 text-xs" />
         `;
         cont.appendChild(div);
-      });
+      }
+
+      addSectionHeader(`${withJosa(dName, '은', '는')}... (5)`, 'mt-3 dead-label');
+      for (let idx = 5; idx < TOTAL_MEMORY_COUNT; idx++) {
+        const div = document.createElement('div');
+        div.innerHTML = `
+          <label class="block text-[11px] opacity-80 mb-1">${idx + 1}. ${state.prompts[idx]}</label>
+          <input id="mem-input-${idx}" type="text" maxlength="22" autocomplete="off" class="retro-input w-full px-2.5 py-1.5 text-xs" />
+        `;
+        cont.appendChild(div);
+      }
+      cont.scrollTop = 0;
     }
 
     function submitMemories() {
       const vals = [];
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < TOTAL_MEMORY_COUNT; i++) {
         const el = document.getElementById(`mem-input-${i}`);
         const v = el ? el.value.trim() : '';
-        if (!v) { showToast('다섯 가지 항목을 모두 입력하세요.'); return; }
+        if (!v) {
+          showToast('열 가지 항목을 모두 입력하세요.');
+          if (el) el.focus();
+          return;
+        }
         vals.push(v);
       }
       state.memories = vals;
       state.livingMemories = vals;
       state.memoriesReady.living = true;
 
-      sendSyncMsg({ type: 'MEMORIES_READY', role: 'living', memories: vals });
+      const payload = { type: 'MEMORIES_READY', role: 'living', memories: vals, prompts: state.prompts };
+      sendSyncMsg(payload);
       clearMemoryResendTimer();
-      memoryResendTimer = setTimeout(() => {
-        if (state.phase === 'playing' || state.phase === 'branch3') {
-          sendSyncMsg({ type: 'MEMORIES_READY', role: 'living', memories: vals });
+      let resendCount = 0;
+      memoryResendTimer = setInterval(() => {
+        resendCount++;
+        if (resendCount > 4 || (state.phase !== 'playing' && state.phase !== 'branch3')) {
+          clearMemoryResendTimer();
+          return;
         }
-      }, 650);
+        sendSyncMsg(payload);
+      }, 750);
 
       document.getElementById('screen-memories').classList.add('hidden');
       if (state.branch === 3) {
@@ -2969,7 +3170,7 @@
         bodyEl.textContent =
           state.branch === 3
             ? '문 너머에서 무언가가 문을 부수려 한다.\n손잡이를 끝까지 붙잡아라.'
-            : '오늘은 할로윈. 이승을 떠난 망자들이 돌아오는 날입니다. 당신이 잃었던 소중한 존재도 돌아올 지도 모릅니다. 하지만 조심하세요. 당신의 영혼을 노리는 삿된 것에게 잘못 문을 열어주면. 이번에는 당신이....\n\n당신과 그 사람은 오래 함께 지냈으니, 그 사람은 당신에 대해서 잘 알겠죠. 그렇다면...\n\n(3마디 이상 대화하면 문을 열어줄지 선택할 수 있다.)';
+            : '오늘은 할로윈. 이승을 떠난 망자들이 돌아오는 날입니다. 당신이 잃었던 소중한 존재도 돌아올 지도 모릅니다. 하지만 조심하세요. 당신의 영혼을 노리는 삿된 것에게 잘못 문을 열어주면. 이번에는 당신이....\n\n그 사람은 당신에 대해서도, 그리고 자기 자신에 대해서도 잘 알겠죠. 그렇다면...\n\n(3마디 이상 대화하면 문을 열어줄지 선택할 수 있다.)';
       } else {
         titleEl.innerHTML = '<span class="dead-label">문 밖</span>';
         if (state.branch === 1) {
@@ -2977,7 +3178,7 @@
         } else if (state.branch === 2) {
           bodyEl.textContent = '너는 죽은 사람의 껍데기를 쓴 악령이다.\n상대를 속여 문을 열게 만들어라.\n(공백 제외 15자 이내로만 말할 수 있다.)';
         } else {
-          bodyEl.textContent = '악령이 네 몸을 집어삼키고 있다.\n상대에 대한 기억을 되뇌며 끝까지 저항하라.';
+          bodyEl.textContent = '악령이 네 몸을 집어삼키고 있다.\n기억을 되뇌며 끝까지 저항하라.';
         }
       }
       document.getElementById('overlay-role-briefing').classList.remove('hidden');
@@ -3023,7 +3224,8 @@
         const j = secureRandomInt(i + 1);
         [indices[i], indices[j]] = [indices[j], indices[i]];
       }
-      const fullCensorSet = new Set(indices.slice(0, Math.min(2, list.length)));
+      const fullCount = Math.min(Math.max(2, Math.round(list.length * 0.4)), list.length);
+      const fullCensorSet = new Set(indices.slice(0, fullCount));
       return list.map((m, i) => censorSingleAnswer(m, fullCensorSet.has(i)));
     }
 
@@ -3110,7 +3312,7 @@
       ensureRainContinuous();
       startIntermittentKnocking();
 
-      // 산 사람은 자신이 쓴 작성지를 그대로 보고, 죽은 사람은 산 사람의 작성지를 받는다 (가짜는 대부분 검열)
+      // 산 사람은 자신이 적은 작성지를 그대로 보고, 죽은 사람은 산 사람의 작성지를 받는다 (가짜는 대부분 검열)
       const memBox = document.getElementById('hud-memories-box');
       const memTitle = document.getElementById('hud-memories-title');
       const memList = document.getElementById('hud-memories-list');
@@ -3122,16 +3324,28 @@
 
       let displayMems = baseMems;
       if (state.viewRole === 'living') {
-        memTitle.textContent = '내가 적은 것';
+        memTitle.textContent = '내가 적은 기억';
       } else if (state.branch === 2) {
-        memTitle.textContent = '상대가 적은 것 (훼손됨)';
+        memTitle.textContent = '상대가 적은 기억 (훼손됨)';
         state.censoredLivingMemories = buildCensoredMemories(baseMems);
         displayMems = state.censoredLivingMemories;
       } else {
-        memTitle.textContent = '상대가 적은 것';
+        memTitle.textContent = '상대가 적은 기억';
       }
 
+      const dName = state.deadName || '죽은 사람';
       displayMems.forEach((m, i) => {
+        if (i === 0) {
+          const h1 = document.createElement('li');
+          h1.className = 'text-[9px] opacity-60 border-b border-[var(--fg)]/20 pb-0.5';
+          h1.textContent = state.viewRole === 'living' ? '[ 나에 대해 ]' : `[ ${state.livingName || '산 사람'}에 대해 ]`;
+          memList.appendChild(h1);
+        } else if (i === 5) {
+          const h2 = document.createElement('li');
+          h2.className = 'text-[9px] dead-label border-b border-[var(--fg)]/20 pb-0.5 pt-1';
+          h2.textContent = `[ ${dName}에 대해 ]`;
+          memList.appendChild(h2);
+        }
         const li = document.createElement('li');
         if (state.prompts[i]) {
           const qDiv = document.createElement('div');
@@ -3307,8 +3521,14 @@
       const source = (state.livingMemories && state.livingMemories.length)
         ? state.livingMemories
         : state.memories;
-      const mems = (source || []).filter(Boolean).slice(0, 5);
-      const items = [...mems, state.livingName || '상대'];
+      const selfPart = (source || []).slice(0, 5).filter(Boolean).sort(() => Math.random() - 0.5);
+      const deadPart = (source || []).slice(5, 10).filter(Boolean).sort(() => Math.random() - 0.5);
+      const picked = [...selfPart.slice(0, 3), ...deadPart.slice(0, 2)];
+      if (picked.length < 5) {
+        const rest = (source || []).filter(v => v && !picked.includes(v));
+        while (picked.length < 5 && rest.length) picked.push(rest.shift());
+      }
+      const items = [...picked, state.livingName || '상대'];
       const tasks = [];
       items.forEach(str => {
         for (let r = 0; r < 3; r++) tasks.push(str);
@@ -3626,6 +3846,8 @@
       state.phase = 'ending';
       state.endingId = endingId;
       state.finishedAt = new Date().toLocaleString('ko-KR');
+      state.reportLivingName = state.livingName;
+      state.reportDeadName = state.deadName;
       state.playerStatus = { living: 'ending', dead: 'ending' };
 
       if (!fromRemote) {
@@ -3659,8 +3881,8 @@
         scheduleEnding(() => playFootstep(0.45, false), 950);
         scheduleEnding(() => playFootstep(0.55, false), 1550);
         scheduleEnding(() => playHugRustle(), 2150);
-        scheduleEnding(() => fadeEndingOverlay('#f4f2ec', 2600), 2700);
-        scheduleEnding(() => revealEndingTitle(1), 5400);
+        scheduleEnding(() => fadeEndingOverlay('#f4f2ec', 2600), 3400);
+        scheduleEnding(() => revealEndingTitle(1), 6100);
       } else if (endingId === 2) {
         scheduleEnding(() => playFootstep(0.42, true), 600);
         scheduleEnding(() => playFootstep(0.30, true), 1450);
@@ -3706,6 +3928,8 @@
       state.phase = 'ending';
       state.endingId = 5;
       state.finishedAt = new Date().toLocaleString('ko-KR');
+      state.reportLivingName = state.livingName;
+      state.reportDeadName = state.deadName;
       state.playerStatus = { living: 'ending', dead: 'ending' };
       stopIntermittentKnocking(true);
       ensureRainContinuous();
@@ -3875,14 +4099,17 @@
 
       const info = ENDINGS[state.endingId] || ENDINGS[1];
       const isFakeDead = (state.branch === 2);
+      const dispLiving = state.reportLivingName || state.livingName || '산 사람';
+      const dispDead = state.reportDeadName || state.deadName || '죽은 사람';
 
       document.getElementById('rep-ending-name').textContent = info.code;
       document.getElementById('rep-datetime').textContent = state.finishedAt || new Date().toLocaleString('ko-KR');
-      document.getElementById('rep-living-info').textContent = state.livingName;
+      document.getElementById('rep-living-info').textContent = dispLiving;
       document.getElementById('rep-dead-info').innerHTML = isFakeDead
-        ? `${state.deadName} <span class="dead-label">(가짜 / 악령)</span>`
-        : state.deadName;
+        ? `${dispDead} <span class="dead-label">(가짜 / 악령)</span>`
+        : dispDead;
       document.getElementById('rep-flower-meaning').textContent = info.flowerMeaning || '';
+      document.getElementById('rep-memories-heading').textContent = `기억 기록 (${dispLiving} · ${dispDead})`;
 
       const memWrap = document.getElementById('rep-memories');
       memWrap.innerHTML = '';
@@ -3890,6 +4117,17 @@
         ? state.livingMemories
         : state.memories;
       sheetMems.forEach((m, i) => {
+        if (i === 0) {
+          const sec1 = document.createElement('div');
+          sec1.className = 'text-[10px] opacity-55 pb-0.5';
+          sec1.textContent = `[ ${dispLiving}에 대해 ]`;
+          memWrap.appendChild(sec1);
+        } else if (i === 5) {
+          const sec2 = document.createElement('div');
+          sec2.className = 'text-[10px] dead-label pt-1.5 pb-0.5';
+          sec2.textContent = `[ ${dispDead}에 대해 ]`;
+          memWrap.appendChild(sec2);
+        }
         const item = document.createElement('div');
         item.className = 'border-b border-[#d2cdc0]/10 pb-1.5 last:border-b-0';
         const qText = state.prompts[i] ? `${i + 1}. ${state.prompts[i]}` : `${i + 1}.`;
@@ -3937,8 +4175,9 @@
       epilogueEl.innerHTML = '';
       if (state.endingId === 1) {
         epilogueEl.innerHTML =
-          `<span class="italic tracking-wide">Nec sine te nec tecum vivere possum.</span>` +
-          `<span class="text-[10px] opacity-65 ml-2">(나는 당신 없이 살 수 없고 당신과 함께도 살 수 없다)</span>`;
+          `<div class="mb-1.5">둘은 억겁보다도 긴 밤을 보냈습니다.</div>` +
+          `<div><span class="italic tracking-wide">Nec sine te nec tecum vivere possum.</span>` +
+          `<span class="text-[10px] opacity-65 ml-2">(나는 당신 없이 살 수 없고 당신과 함께도 살 수 없다)</span></div>`;
         epilogueEl.classList.remove('hidden');
       } else if (state.endingId === 5) {
         epilogueEl.textContent =
@@ -4220,9 +4459,8 @@
       state.logs = [];
       state.memories = [];
       state.livingMemories = [];
-      state.deadMemories = [];
       state.censoredLivingMemories = [];
-      state.memoriesReady = { living: false, dead: false };
+      state.memoriesReady = { living: false };
       state.endingId = null;
       state.lastWords = '';
       state.briefingSeen = { living: false, dead: false };
@@ -4271,6 +4509,7 @@
       resetVisualsForNewRound();
       state.phase = 'waiting';
       state.playerStatus[state.myRole] = 'ready';
+      lastPeerSeenAt = Date.now();
 
       document.getElementById('screen-lobby').classList.add('hidden');
       document.getElementById('screen-waiting').classList.remove('hidden');
@@ -4283,26 +4522,27 @@
         name: state.myRole === 'living' ? state.livingName : state.deadName
       });
 
-      stopWaitingHeartbeat();
-      waitHeartbeatTimer = setInterval(() => {
-        if (state.phase === 'waiting') sendWaitingPresence();
-        else stopWaitingHeartbeat();
-      }, 1500);
+      startWaitingHeartbeatLoop();
     }
 
     function resetToLobby(skipLeaveNotice = false) {
-      if (!skipLeaveNotice && state.roomCode) {
+      const hadRoom = Boolean(state.roomCode);
+      if (!skipLeaveNotice && hadRoom) {
         sendSyncMsg({ type: 'PLAYER_LEFT_ROOM', role: state.myRole });
       }
       resetVisualsForNewRound();
-      cleanupNetwork();
+      // 퇴장 패킷이 브로커로 전송될 시간을 확보한 뒤 기존 소켓 종료
+      cleanupNetwork(!skipLeaveNotice && hadRoom ? 380 : 0);
 
       state.phase = 'lobby';
       state.roomCode = null;
       state.isHost = false;
       state.livingName = '';
       state.deadName = '';
+      state.reportLivingName = '';
+      state.reportDeadName = '';
       state.playerStatus = { living: 'ready', dead: 'ready' };
+      lastPeerSeenAt = 0;
 
       document.getElementById('screen-lobby').classList.remove('hidden');
       updateLobbyVisuals();
@@ -4365,6 +4605,14 @@
       document.getElementById('overlay-last-words').addEventListener('click', () => {
         lwInput.focus();
       });
+
+      const notifyLeaving = () => {
+        if (state.roomCode && state.phase !== 'lobby') {
+          sendSyncMsg({ type: 'PLAYER_LEFT_ROOM', role: state.myRole });
+        }
+      };
+      window.addEventListener('pagehide', notifyLeaving);
+      window.addEventListener('beforeunload', notifyLeaving);
 
       const unlock = () => {
         initAudio();
